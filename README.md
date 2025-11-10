@@ -197,32 +197,52 @@ fn main() {
 
 [//]: # (TODO: below is the only docs on parsing and very out of date, api very different now, update it)
 
-### Indexed parsing
+[//]: # (### Indexed parsing)
 
-```rust
-use snailx::indexing_parser::{IndexingParser, OptRule};
+[//]: # ()
+[//]: # (```rust)
 
-fn main() {
-    let mut parser = Parser::new();
-    parser.parse(&[
-        OptRule::new_auto("number")
-    ]);
-    if let Some(num) = parser.option("number")
-            .and_then(|num_vals| num_vals.next())
-            .and_then(|num_str| num_str.parse::<u64>()) {
-        // do something with the number
-        for i in 0..num {
-            println!("{}", i);
-        }
-    } else {
-        eprintln!("You must specify the value of `number`!");
-    }
-}
-```
+[//]: # (use snailx::indexing_parser::{IndexingParser, OptRule};)
 
-## Contributing
+[//]: # ()
+[//]: # (fn main&#40;&#41; {)
 
-See [CONTRIBUTING.md](CONTRIBUTING.md)
+[//]: # (    let mut parser = Parser::new&#40;&#41;;)
+
+[//]: # (    parser.parse&#40;&[)
+
+[//]: # (        OptRule::new_auto&#40;"number"&#41;)
+
+[//]: # (    ]&#41;;)
+
+[//]: # (    if let Some&#40;num&#41; = parser.option&#40;"number"&#41;)
+
+[//]: # (            .and_then&#40;|num_vals| num_vals.next&#40;&#41;&#41;)
+
+[//]: # (            .and_then&#40;|num_str| num_str.parse::<u64>&#40;&#41;&#41; {)
+
+[//]: # (        // do something with the number)
+
+[//]: # (        for i in 0..num {)
+
+[//]: # (            println!&#40;"{}", i&#41;;)
+
+[//]: # (        })
+
+[//]: # (    } else {)
+
+[//]: # (        eprintln!&#40;"You must specify the value of `number`!"&#41;;)
+
+[//]: # (    })
+
+[//]: # (})
+
+[//]: # (```)
+
+[//]: # (## Contributing)
+
+[//]: # ()
+[//]: # (See [CONTRIBUTING.md]&#40;CONTRIBUTING.md&#41;)
 
 ## License
 

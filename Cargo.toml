@@ -73,20 +73,18 @@ indexing_parser = ["alloc", "std"]
 
 full = ["std", "infallible_map", "rev_iter"]
 
-# TODO: split below targets into multiple files
-
-# commented out until usage because it's a higher msrv than the crate
-
-[[bench]]
-name = "bench_gen"
-path = "extra/bench.rs"
-harness = false
-required-features = ["__bench"]
-
-[dev-dependencies]
-criterion = "0.7.0"
-
 [[test]]
 name = "tests_gen"
 path = "extra/tests.rs"
 required-features = ["__bench", "std"]
+
+# commented out until usage because it's a higher msrv than the crate
+
+#[[bench]]
+#name = "bench_gen"
+#path = "extra/bench.rs"
+#harness = false
+#required-features = ["__bench"]
+#
+#[dev-dependencies]
+#criterion = "0.7.0"

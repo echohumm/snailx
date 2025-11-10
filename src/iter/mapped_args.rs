@@ -13,9 +13,7 @@ import! {
     iter::DoubleEndedIterator
 }
 
-use {
-    crate::{Args, helpers, direct, iter::len},
-};
+use crate::{Args, direct, helpers, iter::len};
 // TODO: may be better to not implement certain things manually and just delegate to fold
 
 macro_rules! fallible_q {
@@ -195,7 +193,8 @@ impl<Ret, F: Fn(*const u8) -> Option<Ret>> MappedArgs<Ret, F> {
     pub unsafe fn get_unchecked(&self, i: usize) -> Option<Ret> {
         (self.map)(self.cur.add(i).read())
     }
-    // TODO: skipping_[get/get_unchecked]
+
+    // TODO: skipping_[get/get_unchecked]. basically the same as nth but without modifying self.cur
 }
 
 impl<Ret, F: Fn(*const u8) -> Option<Ret>> Iterator for MappedArgs<Ret, F> {

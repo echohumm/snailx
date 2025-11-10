@@ -166,10 +166,7 @@ fn main() {
     {
         use snailx::indexing_parser::{IndexingParser, OptRule};
 
-        let rules = &[
-            OptRule::new_auto("greet"),
-            OptRule::new_auto("number").set_val_count(1)
-        ];
+        let rules = &[OptRule::new_auto("greet"), OptRule::new_auto("number").set_val_count(1)];
 
         let mut args = IndexingParser::new();
         println!("Unparsed: {:?}\n", args);

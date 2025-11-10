@@ -129,13 +129,13 @@ impl IndexingParser {
         is_first_prog: impl Fn(&'static str) -> bool,
         allow_multiple_short_vals: bool
     ) -> Result<(), Error> {
-        if !self.option_index.is_empty() {
+        if !self.option_index.is_empty() || !self.positionals.is_empty() || !self.prog.is_empty() || !self.positional_names.is_empty() {
             // already parsed
             return Ok(());
         }
         let (argc, argv) = argc_argv();
-        let len_1 = argc as usize;
-        let len = len_1 - 1;
+        let len = argc as usize;
+        let max_idx = len - 1;
 
         let mut i = 0;
         let mut end_of_args = false;
@@ -157,14 +157,14 @@ impl IndexingParser {
             loop {
                 let current_raw = argv.add(i);
                 let current = current_raw.read();
-                // TODO: maybe allow non-UTF8?
+                // TODO: maybe allow non-UTF8? will require byte matching instead of char matching
                 let str = if let Some(next) = next {
                     next
                 } else {
                     tri!(str:i CStr::from_ptr(current).to_stdlib().to_str())
                 };
 
-                if i < len {
+                if i < max_idx {
                     let i = i + 1;
                     next = Some(
                         tri!(str:i CStr::from_ptr(current_raw.add(1).read()).to_stdlib().to_str())
@@ -185,7 +185,7 @@ impl IndexingParser {
                                 current_raw,
                                 rules,
                                 &mut found_required,
-                                len - i,
+                                max_idx - i,
                                 &mut i,
                                 next
                             );
@@ -201,7 +201,7 @@ impl IndexingParser {
                                 current_raw,
                                 rules,
                                 &mut found_required,
-                                len - i,
+                                max_idx - i,
                                 &mut i,
                                 next,
                                 allow_multiple_short_vals
@@ -216,7 +216,7 @@ impl IndexingParser {
                 }
 
                 i += 1;
-                if i == len_1 {
+                if i == len {
                     let missing = found_required
                         .iter()
                         .filter_map(|(name, found)| if *found { None } else { Some(*name) });
@@ -340,7 +340,15 @@ impl IndexingParser {
             match rule.long() {
                 Some(rule_s) if rule_s == eq_form.map_or_else(|| &s[2..], |eq| &s[2..eq]) => {
                     let ((val, enough_vals), val_offset) = eq_form.map_or_else(
-                        || (IndexingParser::parse_vals(raw, rule, remaining, i, next_peek), 0),
+                        || {
+                            (
+                                IndexingParser::parse_vals(
+                                    raw, rules, rule, remaining, i, next_peek
+                                ),
+                                0
+                            )
+                        },
+                        // i + 1 works here because = is a single-byte character
                         |i| ((ptr::slice_from_raw_parts(raw, 1), rule.val_count() == 1), i + 1)
                     );
                     if rule.required() {
@@ -373,7 +381,7 @@ impl IndexingParser {
         // cut off '-'
         let cut = &s[1..];
 
-        for (c_i, c) in cut.char_indices().map(|(i, c)| (i + 1, c)) {
+        for (c_i, c) in s.char_indices().skip(1) {
             // TODO: more efficient rule matching than a for loop (both in here and in push_long)
             //  already tried a HashMap but it was slower (25x slower). might have done smth wrong
             for rule in rules {
@@ -396,7 +404,9 @@ impl IndexingParser {
                                 // parse_vals will handle the case where it has no value, slightly
                                 // faster than handling it here despite slight redundancy.
                                 _ => (
-                                    IndexingParser::parse_vals(raw, rule, remaining, i, next_peek),
+                                    IndexingParser::parse_vals(
+                                        raw, rules, rule, remaining, i, next_peek
+                                    ),
                                     0,
                                     false
                                 )
@@ -420,13 +430,32 @@ impl IndexingParser {
         }
     }
 
+    // TODO: do something else. this has a lot of issues.
     #[inline]
-    fn next_is_special(peek: Option<&str>) -> bool {
+    fn next_is_special(rules: &[OptRule], peek: Option<&str>) -> bool {
         peek.map_or(false, |s| {
             let mut chars = s.chars();
             match (chars.next(), chars.next(), chars.next()) {
-                // longs, shorts, bundles, and end-of-args are special
-                (Some('-'), Some('-'), Some(_)) | (Some('-'), Some(_), _) => true,
+                // longs and end-of-args are special
+                (Some('-'), Some('-'), Some(_)) => true,
+                // shorts and bundles are special; we need to check if there is a matching rule to
+                // minimize issues with things like "-n -1" (giving negative one to n)
+                (Some('-'), Some(c), _)
+                    if {
+                        let mut found = false;
+                        for rule in rules {
+                            if let Some(rule_c) = rule.short() {
+                                if rule_c == c {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                        found
+                    } =>
+                {
+                    true
+                }
                 // anything else (including -/stdin shorthand and empty arg) aren't
                 _ => false
             }
@@ -436,12 +465,13 @@ impl IndexingParser {
     #[inline]
     fn parse_vals(
         raw: *const *const u8,
+        rules: &[OptRule],
         rule: &OptRule,
         remaining: usize,
         i: &mut usize,
         next_peek: Option<&str>
     ) -> (*const [*const u8], bool) {
-        if IndexingParser::next_is_special(next_peek) {
+        if IndexingParser::next_is_special(rules, next_peek) {
             return (null_slice(), false);
         }
 
