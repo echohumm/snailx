@@ -86,7 +86,11 @@ fn main() {
   checks, but can cause UB if the program arguments are invalid UTF-8. Not recommended unless you can guarantee the
   returned `&'static str`s will be used safely or invalid UTF-8 will never be used.
 
-[//]: # (TODO: new flags)
+- `indexing_parser` - Enables `snailx::parser::indexing` (implies `alloc` and `std`)
+- `alloc` - Allows the use of the `alloc` crate
+- `infallible_map` - Enables infallible maps in `MappedArgs` with a boolean flag
+- `rev_iter` - Enables `DoubleEndedIterator` for the iterators
+- `non_indexing_parser` - Unfinished, see above
 
 ## Performance and benchmarks
 
@@ -195,49 +199,62 @@ fn main() {
 }
 ```
 
-[//]: # (TODO: below is the only docs on parsing and very out of date, api very different now, update it)
+## Argument parsing
 
-[//]: # (### Indexed parsing)
+Enable the `indexing_parser` feature (requires `std`/`alloc`) for a parser that parses `argv` once and then gives fast
+lookups by name.
 
-[//]: # ()
-[//]: # (```rust)
+```rust
+use snailx::parser::{
+    Parser,
+    indexing::{IndexingParserBuilder, OptRule}
+};
 
-[//]: # (use snailx::indexing_parser::{IndexingParser, OptRule};)
+fn main() {
+    let parser = IndexingParserBuilder::new()
+        // treat argv[0] as the program name
+        .set_first_prog_check(|_| true)
+        // `-v` / `--verbose`, a flag
+        .push_rule(OptRule::new_auto("verbose"))
+        // `-o <val>` / `--output <val>` / `--output=<val>`, required
+        .push_rule(OptRule::new_auto("output").set_val_count(1).set_required(true))
+        // `-n <val>` / `--count <val>`: the short and long forms don't have to match the name
+        .push_rule(OptRule::new("count").set_short('n').set_long("count").set_val_count(1))
+        // 0 to 2 positionals, and the first can be fetched by name
+        .set_positional_range(0..=2)
+        .push_positional_name("input", 0)
+        .build();
 
-[//]: # ()
-[//]: # (fn main&#40;&#41; {)
+    let parser = match parser {
+        Ok(p) => p,
+        Err(e) => {
+            // Error::MissingRequired(names), Error::WrongPositionalCount(n), or Error::InvalidStr(..)
+            eprintln!("error: {:?}", e);
+            std::process::exit(2);
+        }
+    };
 
-[//]: # (    let mut parser = Parser::new&#40;&#41;;)
+    let verbose = parser.flag("verbose");
+    let output = parser.option("output").ok().and_then(|mut v| v.next());
+    let count = parser.option("count").ok().and_then(|mut v| v.next());
+    let input = parser.named_positional("input");
+    let all_positionals = parser.positionals();
+}
+```
 
-[//]: # (    parser.parse&#40;&[)
+Rules of thumb:
 
-[//]: # (        OptRule::new_auto&#40;"number"&#41;)
-
-[//]: # (    ]&#41;;)
-
-[//]: # (    if let Some&#40;num&#41; = parser.option&#40;"number"&#41;)
-
-[//]: # (            .and_then&#40;|num_vals| num_vals.next&#40;&#41;&#41;)
-
-[//]: # (            .and_then&#40;|num_str| num_str.parse::<u64>&#40;&#41;&#41; {)
-
-[//]: # (        // do something with the number)
-
-[//]: # (        for i in 0..num {)
-
-[//]: # (            println!&#40;"{}", i&#41;;)
-
-[//]: # (        })
-
-[//]: # (    } else {)
-
-[//]: # (        eprintln!&#40;"You must specify the value of `number`!"&#41;;)
-
-[//]: # (    })
-
-[//]: # (})
-
-[//]: # (```)
+- `-vn5` and `-vn 5` both work (a short that takes a value ends the bundle), as does `--output=file`.
+- `--` ends option parsing; everything after it is positional.
+- Option values may start with `-` (`-n -1`, `--output -`), unless the value is itself one of the parser's options
+  (or `--`), in which case the option is considered to be missing its value. To pass such a value, attach it:
+  `-n-v` or `--count=-v`.
+- Options that take multiple values (`set_val_count(n)`) take up to `n` following args, stopping at the first one that
+  is an option.
+- Names given to `push_positional_name` must have an index inside the positional range; others are ignored (with a
+  message on stderr in debug builds).
+- Options which no rule matches are ignored.
+- `non_indexing_parser` is an unfinished, allocation-free variant and does not parse anything yet.
 
 [//]: # (## Contributing)
 

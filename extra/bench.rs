@@ -2,11 +2,16 @@
 
 extern crate core;
 extern crate criterion;
+extern crate snailx;
+
+// TODO: missing stdlib_cstr vers.
 
 use {
     core::{hint::black_box, ptr, time::Duration},
     criterion::{BatchSize, Criterion}
 };
+#[cfg(feature = "indexing_parser")]
+use snailx::parser::Parser;
 
 const ARGV_MINIMAL: [*const u8; 1] = [b"bash\0".as_ptr()];
 
@@ -21,6 +26,19 @@ fn bench_snailx_iter_minimal(c: &mut Criterion) {
             |args| {
                 for arg in black_box(args) {
                     black_box(arg);
+                }
+            },
+            BatchSize::SmallInput
+        );
+    });
+    
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                for arg in black_box(args) {
+                    let _ = black_box(arg);
                 }
             },
             BatchSize::SmallInput
@@ -70,6 +88,19 @@ fn bench_snailx_nth_minimal(c: &mut Criterion) {
         );
     });
 
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                for arg in black_box(args) {
+                    let _  = black_box(arg);
+                }
+            },
+            BatchSize::SmallInput
+        );
+    });
+
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
         b.iter_batched_ref(
@@ -103,6 +134,19 @@ fn bench_snailx_iter_back_minimal(c: &mut Criterion) {
     group.bench_function("cstr", |b| {
         b.iter_batched_ref(
             snailx::Args::new,
+            |args| {
+                while let Some(arg) = black_box(black_box(&mut *args).next_back()) {
+                    black_box(arg);
+                }
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
             |args| {
                 while let Some(arg) = black_box(black_box(&mut *args).next_back()) {
                     black_box(arg);
@@ -156,6 +200,18 @@ fn bench_snailx_nth_back_minimal(c: &mut Criterion) {
         );
     });
 
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).nth_back(black_box(0)));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
         b.iter_batched_ref(
@@ -194,6 +250,18 @@ fn bench_snailx_fold_minimal(c: &mut Criterion) {
             BatchSize::SmallInput
         );
     });
+
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).fold(0usize, |acc, _| acc + 1));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
 
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
@@ -235,6 +303,18 @@ fn bench_snailx_rfold_minimal(c: &mut Criterion) {
         );
     });
 
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).rfold(0usize, |acc, _| acc + 1));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
         b.iter_batched(
@@ -274,7 +354,20 @@ fn bench_iter_snailx_vs_std(c: &mut Criterion) {
         );
     });
 
-    #[cfg(feature = "std")]
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("snailx_stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                for arg in black_box(args) {
+                    black_box(arg);
+                }
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+
     group.bench_function("snailx_osstr", |b| {
         b.iter_batched_ref(
             snailx::MappedArgs::os,
@@ -341,6 +434,20 @@ fn bench_iter_back_snailx_vs_std(c: &mut Criterion) {
         );
     });
 
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("snailx_stdlib_cstr_back", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                while let Some(arg) = black_box(black_box(&mut *args).next_back()) {
+                    black_box(arg);
+                }
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+
     #[cfg(feature = "std")]
     group.bench_function("snailx_osstr_back", |b| {
         b.iter_batched_ref(
@@ -393,6 +500,7 @@ fn bench_iter_back_snailx_vs_std(c: &mut Criterion) {
     group.finish();
 }
 
+// TODO: _back is redundant here
 #[cfg(all(feature = "std", feature = "rev_iter"))]
 fn bench_nth_back_snailx_vs_std(c: &mut Criterion) {
     let mut group = c.benchmark_group("args/nth_back/snailx_vs_std");
@@ -406,6 +514,18 @@ fn bench_nth_back_snailx_vs_std(c: &mut Criterion) {
             BatchSize::SmallInput
         );
     });
+
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("snailx_stdlib_cstr_back", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).nth_back(black_box(0)));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
 
     #[cfg(feature = "std")]
     group.bench_function("snailx_osstr_back", |b| {
@@ -465,6 +585,18 @@ fn bench_nth_snailx_vs_std(c: &mut Criterion) {
         );
     });
 
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).nth(black_box(0)));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+
     #[cfg(feature = "std")]
     group.bench_function("snailx_osstr", |b| {
         b.iter_batched_ref(
@@ -522,6 +654,18 @@ fn bench_fold_snailx_vs_std(c: &mut Criterion) {
             BatchSize::SmallInput
         );
     });
+
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                black_box(black_box(args).fold(black_box(0usize), black_box(|acc, _| acc + 1)));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
 
     group.bench_function("snailx_osstr", |b| {
         b.iter_batched_ref(
@@ -603,6 +747,20 @@ fn bench_snailx_iter_preset(c: &mut Criterion) {
         );
     });
 
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                for arg in black_box(args) {
+                    black_box(arg);
+                }
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
         b.iter_batched_ref(
@@ -651,6 +809,18 @@ fn bench_snailx_nth_preset(c: &mut Criterion) {
         );
     });
 
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).nth(black_box(5)));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
         b.iter_batched_ref(
@@ -697,6 +867,20 @@ fn bench_snailx_iter_back_preset(c: &mut Criterion) {
             BatchSize::SmallInput
         );
     });
+
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                while let Some(arg) = black_box(black_box(&mut *args).next_back()) {
+                    black_box(arg);
+                }
+            },
+            BatchSize::SmallInput
+        );
+    });
+
 
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
@@ -747,6 +931,18 @@ fn bench_snailx_nth_back_preset(c: &mut Criterion) {
         );
     });
 
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).nth_back(black_box(5)));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
+
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
         b.iter_batched_ref(
@@ -790,6 +986,18 @@ fn bench_snailx_fold_preset(c: &mut Criterion) {
             BatchSize::SmallInput
         );
     });
+
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).fold(0usize, |acc, _| acc + 1));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
 
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
@@ -835,6 +1043,18 @@ fn bench_snailx_rfold_preset(c: &mut Criterion) {
             BatchSize::SmallInput
         );
     });
+
+    #[cfg(any(feature = "std", feature = "to_core_cstr"))]
+    group.bench_function("stdlib_cstr", |b| {
+        b.iter_batched_ref(
+            snailx::MappedArgs::stdlib_cstr,
+            |args| {
+                let _ = black_box(black_box(args).rfold(0usize, |acc, _| acc + 1));
+            },
+            BatchSize::SmallInput
+        );
+    });
+
 
     #[cfg(feature = "std")]
     group.bench_function("osstr", |b| {
@@ -971,27 +1191,27 @@ const ARGV_PRESET_LONG: [*const u8; 59] = [
 ];
 
 #[cfg(feature = "indexing_parser")]
-const RULES: &[snailx::indexing_parser::OptRule; 20] = &[
-    snailx::indexing_parser::OptRule::new_auto_long("num").set_val_count(1),
-    snailx::indexing_parser::OptRule::new_auto_long("alpha"),
-    snailx::indexing_parser::OptRule::new_auto_long("beta"),
-    snailx::indexing_parser::OptRule::new_auto_long("gamma").set_val_count(2),
-    snailx::indexing_parser::OptRule::new_auto_long("delta").set_val_count(1),
-    snailx::indexing_parser::OptRule::new_auto_long("epsilon"),
-    snailx::indexing_parser::OptRule::new_auto_long("zeta"),
-    snailx::indexing_parser::OptRule::new_auto_long("eta"),
-    snailx::indexing_parser::OptRule::new_auto_long("theta"),
-    snailx::indexing_parser::OptRule::new_auto_long("iota"),
-    snailx::indexing_parser::OptRule::new_auto_long("kappa"),
-    snailx::indexing_parser::OptRule::new_auto_long("lambda"),
-    snailx::indexing_parser::OptRule::new_auto_long("mu"),
-    snailx::indexing_parser::OptRule::new_auto_long("nu"),
-    snailx::indexing_parser::OptRule::new_auto_long("xi"),
-    snailx::indexing_parser::OptRule::new_auto_long("omicron"),
-    snailx::indexing_parser::OptRule::new_auto_long("pi"),
-    snailx::indexing_parser::OptRule::new_auto_long("rho"),
-    snailx::indexing_parser::OptRule::new_auto_long("sigma"),
-    snailx::indexing_parser::OptRule::new_auto_long("tau")
+const RULES: &[snailx::parser::indexing::OptRule; 20] = &[
+    snailx::parser::indexing::OptRule::new_auto_long("num").set_val_count(1),
+    snailx::parser::indexing::OptRule::new_auto_long("alpha"),
+    snailx::parser::indexing::OptRule::new_auto_long("beta"),
+    snailx::parser::indexing::OptRule::new_auto_long("gamma").set_val_count(2),
+    snailx::parser::indexing::OptRule::new_auto_long("delta").set_val_count(1),
+    snailx::parser::indexing::OptRule::new_auto_long("epsilon"),
+    snailx::parser::indexing::OptRule::new_auto_long("zeta"),
+    snailx::parser::indexing::OptRule::new_auto_long("eta"),
+    snailx::parser::indexing::OptRule::new_auto_long("theta"),
+    snailx::parser::indexing::OptRule::new_auto_long("iota"),
+    snailx::parser::indexing::OptRule::new_auto_long("kappa"),
+    snailx::parser::indexing::OptRule::new_auto_long("lambda"),
+    snailx::parser::indexing::OptRule::new_auto_long("mu"),
+    snailx::parser::indexing::OptRule::new_auto_long("nu"),
+    snailx::parser::indexing::OptRule::new_auto_long("xi"),
+    snailx::parser::indexing::OptRule::new_auto_long("omicron"),
+    snailx::parser::indexing::OptRule::new_auto_long("pi"),
+    snailx::parser::indexing::OptRule::new_auto_long("rho"),
+    snailx::parser::indexing::OptRule::new_auto_long("sigma"),
+    snailx::parser::indexing::OptRule::new_auto_long("tau")
 ];
 
 #[cfg(feature = "indexing_parser")]
@@ -1002,7 +1222,7 @@ fn bench_indexing_parser_minimal(c: &mut Criterion) {
 
     group.bench_function("parse_only", |b| {
         b.iter_batched(
-            snailx::indexing_parser::IndexingParser::new,
+            snailx::parser::indexing::IndexingParser::new,
             |mut p| {
                 // TODO: bench with named positionals and different positional ranges too
                 p.parse(black_box(RULES), ..usize::MAX, &[], black_box(|_| true), false).unwrap();
@@ -1014,7 +1234,7 @@ fn bench_indexing_parser_minimal(c: &mut Criterion) {
 
     group.bench_function("parse_and_query", |b| {
         b.iter_batched(
-            snailx::indexing_parser::IndexingParser::new,
+            snailx::parser::indexing::IndexingParser::new,
             |mut p| {
                 p.parse(black_box(RULES), ..usize::MAX, &[], black_box(|_| true), false).unwrap();
                 black_box(p.positional(0));
@@ -1047,7 +1267,7 @@ fn bench_indexing_parser_preset_cmdline(c: &mut Criterion) {
 
     group.bench_function("parse_only", |b| {
         b.iter_batched(
-            snailx::indexing_parser::IndexingParser::new,
+            snailx::parser::indexing::IndexingParser::new,
             |mut p| {
                 p.parse(black_box(RULES), ..usize::MAX, &[], black_box(|_| true), false).unwrap();
                 black_box(p)
@@ -1058,7 +1278,7 @@ fn bench_indexing_parser_preset_cmdline(c: &mut Criterion) {
 
     group.bench_function("parse_and_query", |b| {
         b.iter_batched(
-            snailx::indexing_parser::IndexingParser::new,
+            snailx::parser::indexing::IndexingParser::new,
             |mut p| {
                 p.parse(black_box(RULES), ..usize::MAX, &[], black_box(|_| true), false).unwrap();
                 black_box(p.positional(0));
@@ -1088,7 +1308,7 @@ fn bench_indexing_parser_long(c: &mut Criterion) {
 
     group.bench_function("parse_only", |b| {
         b.iter_batched(
-            snailx::indexing_parser::IndexingParser::new,
+            snailx::parser::indexing::IndexingParser::new,
             |mut p| {
                 p.parse(black_box(RULES), ..usize::MAX, &[], black_box(|_| true), false).unwrap();
                 black_box(p)
@@ -1099,7 +1319,7 @@ fn bench_indexing_parser_long(c: &mut Criterion) {
 
     group.bench_function("parse_and_query", |b| {
         b.iter_batched(
-            snailx::indexing_parser::IndexingParser::new,
+            snailx::parser::indexing::IndexingParser::new,
             |mut p| {
                 p.parse(black_box(RULES), ..usize::MAX, &[], black_box(|_| true), false).unwrap();
                 black_box(p.positional(0));

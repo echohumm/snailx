@@ -95,7 +95,7 @@ impl MappedArgs<&'static crate::StdCStr, fn(*const u8) -> Option<&'static crate:
     /// `std` or `to_core_cstr` feature.
     #[must_use]
     #[cfg_attr(not(feature = "no_cold"), cold)]
-    pub fn std_cstr()
+    pub fn stdlib_cstr()
     -> MappedArgs<&'static crate::StdCStr, fn(*const u8) -> Option<&'static crate::StdCStr>> {
         #[cfg(not(feature = "infallible_map"))]
         {

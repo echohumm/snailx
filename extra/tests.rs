@@ -175,8 +175,8 @@ fn _strlen_correct() {
     const TEST_STR: &str = "test123\0";
     const TEST_STR_2: &str = "test1234\0";
 
-    assert_eq!(unsafe { strlen(TEST_STR.as_ptr()) }, TEST_STR.len() - 1);
-    assert_eq!(unsafe { strlen(TEST_STR_2.as_ptr()) }, TEST_STR_2.len() - 1);
+    assert_eq!(unsafe { strlen(TEST_STR.as_ptr().cast()) }, TEST_STR.len() - 1);
+    assert_eq!(unsafe { strlen(TEST_STR_2.as_ptr().cast()) }, TEST_STR_2.len() - 1);
 }
 
 // count tests
@@ -901,4 +901,4 @@ fn utf8_rfold_collect_correct() {
     }
 }
 
-// TODO: test parser
+// the parser is tested in parser_tests.rs

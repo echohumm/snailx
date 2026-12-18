@@ -14,7 +14,7 @@
 //! Targets Unix-like systems and macOS.
 
 // TODO: make sure every iterator and parser method we impl has tests + benches
-// TODO: break up big files, types, and modules
+// TODO: break up big files, types, and modules (indexing_parser specifically lol)
 
 #![cfg_attr(not(feature = "std"), no_std)]
 #![no_implicit_prelude]
@@ -22,7 +22,6 @@
 #![allow(clippy::use_self, clippy::similar_names, clippy::cast_lossless, clippy::doc_markdown)]
 
 #[cfg(feature = "alloc")] extern crate alloc;
-extern crate core;
 
 #[cfg(not(any(unix, target_vendor = "apple")))]
 compile_error!("snailx only supports Unix and macOS");
@@ -114,10 +113,9 @@ mod ffi;
 
 mod iter;
 
-#[cfg(any(feature = "indexing_parser", feature = "non_indexing_parser"))] mod parser;
-
-#[cfg(feature = "indexing_parser")] pub use parser::indexing as indexing_parser;
-#[cfg(feature = "non_indexing_parser")] pub use parser::non_indexing as non_indexing_parser;
+#[cfg(any(feature = "indexing_parser", feature = "non_indexing_parser"))]
+/// Everything related to argument parsing.
+pub mod parser;
 
 #[cfg(any(debug_assertions, not(feature = "assume_valid_str")))] mod str_checks;
 

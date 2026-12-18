@@ -2,7 +2,7 @@
 
 [package]
 name = "snailx"
-version = "0.8.5"
+version = "0.9.0"
 authors = ["echohumm <echo0humm@gmail.com>"]
 edition = "2015"
 rust-version = "1.48.0"
@@ -49,7 +49,7 @@ __worst_bench = ["__bench"]
 ## for access to helpers to benchmark them
 __bench = []
 
-default = []
+default = ["indexing_parser"]
 
 # actual features
 ## enables osstr functions and snailx::CStr::to_stdlib
@@ -77,6 +77,11 @@ full = ["std", "infallible_map", "rev_iter"]
 name = "tests_gen"
 path = "extra/tests.rs"
 required-features = ["__bench", "std"]
+
+[[test]]
+name = "parser_tests"
+path = "extra/parser_tests.rs"
+required-features = ["indexing_parser"]
 
 # commented out until usage because it's a higher msrv than the crate
 

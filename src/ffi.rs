@@ -13,6 +13,7 @@ pub type c_int = i32;
 #[cfg(not(any(target_arch = "avr", target_arch = "msp430")))]
 pub type c_uint = u32;
 
+#[allow(suspicious_runtime_symbol_definitions)]
 extern "C" {
     /// Gets the length of a C-style string by finding the first `\0` byte after the given pointer.
     pub fn strlen(s: *const c_char) -> size_t;
@@ -65,8 +66,7 @@ pub mod minimal_cstr {
         }
     }
 
-    #[allow(clippy::inline_always)]
-    #[allow(clippy::len_without_is_empty)]
+    #[allow(clippy::inline_always, clippy::len_without_is_empty)]
     impl<'a> CStr<'a> {
         /// Gets a pointer to the start of this `CStr`.
         ///
@@ -84,7 +84,7 @@ pub mod minimal_cstr {
         ///     assert!(!p.is_null());
         /// }
         /// ```
-        #[must_use]
+        #[allow(clippy::must_use_candidate)]
         #[inline(always)]
         pub const fn as_ptr(&self) -> *const u8 {
             self.inner.cast()
@@ -107,7 +107,8 @@ pub mod minimal_cstr {
         ///     let _l = c.len();
         /// }
         /// ```
-        #[must_use]
+        #[must_use = "this operation calls `strlen` on the underlying string, which can be \
+                      expensive."]
         #[inline(always)]
         pub fn len(&self) -> usize {
             unsafe { strlen(self.inner) }
@@ -130,7 +131,8 @@ pub mod minimal_cstr {
         ///     let _ = s.len();
         /// }
         /// ```
-        #[must_use]
+        #[must_use = "this operation calls `strlen` on the underlying string, which can be \
+                      expensive."]
         #[inline(always)]
         pub fn to_stdlib(&self) -> &'a ::std::ffi::CStr {
             // SAFETY: from_ptr requires that the pointer is a valid CStr
@@ -165,7 +167,8 @@ pub mod minimal_cstr {
         ///     let _ = core_cstr.to_bytes().len();
         /// }
         /// ```
-        #[must_use]
+        #[must_use = "this operation calls `strlen` on the underlying string, which can be \
+                      expensive."]
         #[inline(always)]
         pub fn to_stdlib(&self) -> &'a core::ffi::CStr {
             // SAFETY: from_ptr requires that the pointer is a valid CStr
@@ -215,7 +218,7 @@ pub mod minimal_cstr {
         /// - The memory referenced by the returned `CStr` must not be mutated for the duration of
         ///   lifetime `'a`.
         /// - The nul terminator must be within `isize::MAX` bytes from `ptr`
-        #[must_use]
+        #[allow(clippy::must_use_candidate)]
         #[inline(always)]
         pub unsafe fn from_ptr(p: *const u8) -> CStr<'a> {
             assume!(!p.is_null(), "`from_ptr`: CStr pointer must be non-null");

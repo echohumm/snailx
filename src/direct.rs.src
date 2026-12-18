@@ -9,7 +9,7 @@
 /// let (argc, argv) = snailx::direct::argc_argv();
 /// assert!(!argv.is_null());
 /// ```
-#[must_use]
+#[must_use = "this operation performs an atomic load, which is relatively expensive"]
 #[allow(clippy::inline_always)]
 #[inline(always)]
 #[cfg_attr(not(feature = "__bench"), cold)]

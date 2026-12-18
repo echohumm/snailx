@@ -105,7 +105,6 @@ pub fn is_valid_utf8(v: &[u8]) -> bool {
     true
 }
 
-#[must_use]
 #[inline]
 pub const fn utf8_char_width(b: u8) -> usize {
     UTF8_CHAR_WIDTH[b as usize] as usize

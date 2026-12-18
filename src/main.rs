@@ -164,7 +164,7 @@ fn main() {
 
     #[cfg(feature = "indexing_parser")]
     {
-        use snailx::indexing_parser::{IndexingParser, OptRule};
+        use snailx::parser::{indexing::{IndexingParser, OptRule}, Parser};
 
         let rules = &[OptRule::new_auto("greet"), OptRule::new_auto("number").set_val_count(1)];
 
