@@ -1,21 +1,17 @@
 // TODO: optimize this in general
 #![allow(clippy::while_let_on_iterator)]
 
-import! {
-    {
+#[cfg(feature = "rev_iter")] use core::iter::DoubleEndedIterator;
+
+use {
+    crate::{CStr, MappedArgs, direct, helpers, iter::len},
+    core::{
         default::Default,
         iter::{ExactSizeIterator, FusedIterator, Iterator},
         ops::{Fn, FnMut},
-        option::Option::{self, None, Some},
+        option::Option::{self, None, Some}
     }
-}
-
-#[cfg(feature = "rev_iter")]
-import! {
-    iter::DoubleEndedIterator
-}
-
-use crate::{CStr, MappedArgs, direct, helpers, iter::len};
+};
 
 // not Copy because that nets a 2-5% performance improvement for some reason
 /// An iterator over program arguments as <code>[CStr](CStr)<'static></code>.
@@ -45,10 +41,7 @@ impl Args {
     #[must_use]
     pub fn as_slice(&self) -> &'static [CStr<'static>] {
         unsafe {
-            switch!(core::slice::from_raw_parts(
-                self.cur.cast::<CStr<'static>>(),
-                len(self.cur, self.end)
-            ))
+            core::slice::from_raw_parts(self.cur.cast::<CStr<'static>>(), len(self.cur, self.end))
         }
     }
 

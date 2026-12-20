@@ -3,11 +3,7 @@
 extern crate core;
 extern crate snailx;
 
-use snailx::{CStr, bench_helpers::strlen};
-
-// used as it is a documented safety condition (which tests decide to violate by default) that
-//  `set_argc_argv()` is called while there is no other concurrent access.
-static GLOBAL_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+use snailx::{CStr, test_helpers::strlen};
 
 const ARG_SET_0: [*const u8; 0] = [];
 
@@ -80,6 +76,7 @@ unsafe fn set_args_odd() -> &'static [*const u8] {
     snailx::direct::set_argc_argv(ARG_SET_7.len() as u32, ARG_SET_7.as_ptr());
     &ARG_SET_7
 }
+
 unsafe fn set_args_even() -> &'static [*const u8] {
     snailx::direct::set_argc_argv(ARG_SET_8.len() as u32, ARG_SET_8.as_ptr());
     &ARG_SET_8
@@ -113,7 +110,7 @@ unsafe fn set_args_utf8(i: usize) -> &'static [*const u8] {
 }
 
 // helper macro to run tests on many different sets of arguments. useful for edge cases like
-//  off-by-one on odd counts or oob access on 0 counts.
+// off-by-one on odd counts or oob access on 0 counts.
 macro_rules! test_i {
     ($name:ident, $($body:tt)*) => {
         fn test_inner($name: &[*const u8]) {
@@ -122,30 +119,7 @@ macro_rules! test_i {
             )*
         }
 
-        // used to prevent panics from deadlocking the testing process
-        struct PanicHandler {}
-        impl PanicHandler {
-            fn new() -> PanicHandler {
-                while GLOBAL_LOCK.compare_exchange(
-                    false,
-                    true,
-                    core::sync::atomic::Ordering::SeqCst,
-                    core::sync::atomic::Ordering::SeqCst
-                ).is_err() {
-                    core::hint::spin_loop();
-                }
-                PanicHandler {}
-            }
-        }
-        impl Drop for PanicHandler {
-            fn drop(&mut self) {
-                GLOBAL_LOCK.store(false, core::sync::atomic::Ordering::SeqCst);
-            }
-        }
-
         unsafe {
-            let panic_handler = PanicHandler::new();
-
             test_inner(set_args_odd());
             test_inner(set_args_even());
             test_inner(set_args_empty());
@@ -160,9 +134,6 @@ macro_rules! test_i {
             test_inner(set_args_utf8(0));
 
             // TODO: use other 2 utf8 sets as well
-
-            // suppress warning and drop the handler to unlock
-            drop(panic_handler);
         }
     }
 }
@@ -170,7 +141,6 @@ macro_rules! test_i {
 // basic functionality tests
 
 // prefixed with _ so it runs first just in case miri decides it doesn't like ffi like happened once
-#[test]
 fn _strlen_correct() {
     const TEST_STR: &str = "test123\0";
     const TEST_STR_2: &str = "test1234\0";
@@ -181,7 +151,6 @@ fn _strlen_correct() {
 
 // count tests
 
-#[test]
 fn iter_count() {
     test_i! {
         a,
@@ -196,7 +165,6 @@ fn iter_count() {
     }
 }
 
-#[test]
 fn len() {
     test_i! {
         a,
@@ -208,7 +176,6 @@ fn len() {
 
 // content tests
 
-#[test]
 fn cstrs_correct() {
     test_i! {
         a,
@@ -223,7 +190,6 @@ fn cstrs_correct() {
     }
 }
 
-#[test]
 fn slice_correct() {
     test_i! {
         a,
@@ -238,7 +204,6 @@ fn slice_correct() {
     }
 }
 
-#[test]
 fn os_correct() {
     test_i! {
         a,
@@ -248,12 +213,11 @@ fn os_correct() {
                 .as_slice(),
             a
                 .iter()
-                .map(|&s| snailx::bench_helpers::to_osstr(s).unwrap()).collect::<Vec<_>>()
+                .map(|&s| snailx::test_helpers::to_osstr(s).unwrap()).collect::<Vec<_>>()
         );
     }
 }
 
-#[test]
 fn slice() {
     test_i! {
         a,
@@ -263,7 +227,6 @@ fn slice() {
     }
 }
 
-#[test]
 fn cstr_iter() {
     test_i! {
         a,
@@ -275,19 +238,17 @@ fn cstr_iter() {
     }
 }
 
-#[test]
 fn os_iter() {
     test_i! {
         a,
         let args = snailx::MappedArgs::os();
 
         for (i, arg) in args.enumerate() {
-            assert_eq!(arg, snailx::bench_helpers::to_osstr(a[i]).unwrap());
+            assert_eq!(arg, snailx::test_helpers::to_osstr(a[i]).unwrap());
         }
     }
 }
 
-#[test]
 fn os_count() {
     test_i! {
         a,
@@ -302,7 +263,6 @@ fn os_count() {
     }
 }
 
-#[test]
 fn cstr_nth() {
     test_i! {
         a,
@@ -329,17 +289,16 @@ fn cstr_nth() {
     }
 }
 
-#[test]
 fn os_nth() {
     test_i! {
         a,
         let mut args = snailx::MappedArgs::os();
 
         if !a.is_empty() {
-            assert_eq!(args.nth(0).unwrap(), snailx::bench_helpers::to_osstr(a[0]).unwrap());
+            assert_eq!(args.nth(0).unwrap(), snailx::test_helpers::to_osstr(a[0]).unwrap());
         }
         if a.len() > 2 {
-            assert_eq!(args.nth(1).unwrap(), snailx::bench_helpers::to_osstr(a[2]).unwrap());
+            assert_eq!(args.nth(1).unwrap(), snailx::test_helpers::to_osstr(a[2]).unwrap());
         }
 
         if a.len() > 3 {
@@ -348,7 +307,6 @@ fn os_nth() {
     }
 }
 
-#[test]
 fn cstr_size_hint_and_len() {
     test_i! {
         a,
@@ -359,7 +317,6 @@ fn cstr_size_hint_and_len() {
     }
 }
 
-#[test]
 fn utf8_size_hint() {
     test_i! {
         a,
@@ -369,7 +326,6 @@ fn utf8_size_hint() {
     }
 }
 
-#[test]
 fn os_size_hint_and_len() {
     test_i! {
         a,
@@ -402,31 +358,28 @@ macro_rules! test_utf8 {
     };
 }
 
-#[test]
 fn utf8_correct() {
     test_i! {
         a,
         assert_eq!(
             snailx::MappedArgs::utf8().collect::<Vec<_>>().as_slice(),
-            a.iter().map(|&s| snailx::bench_helpers::try_to_str(s).unwrap())
+            a.iter().map(|&s| snailx::test_helpers::try_to_str(s).unwrap())
                 .collect::<Vec<_>>()
         );
     }
 }
 
-#[test]
 fn utf8_iter() {
     test_i! {
         a,
         let args = snailx::MappedArgs::utf8();
 
         for (i, arg) in args.enumerate() {
-            assert_eq!(arg, snailx::bench_helpers::try_to_str(a[i]).unwrap());
+            assert_eq!(arg, snailx::test_helpers::try_to_str(a[i]).unwrap());
         }
     }
 }
 
-#[test]
 fn utf8_count() {
     test_i! {
         a,
@@ -441,17 +394,16 @@ fn utf8_count() {
     }
 }
 
-#[test]
 fn utf8_nth() {
     test_i! {
         a,
         let mut args = snailx::MappedArgs::utf8();
 
         if !a.is_empty() {
-            assert_eq!(args.nth(0).unwrap(), snailx::bench_helpers::try_to_str(a[0]).unwrap());
+            assert_eq!(args.nth(0).unwrap(), snailx::test_helpers::try_to_str(a[0]).unwrap());
         }
         if a.len() > 2 {
-            assert_eq!(args.nth(1).unwrap(), snailx::bench_helpers::try_to_str(a[2]).unwrap());
+            assert_eq!(args.nth(1).unwrap(), snailx::test_helpers::try_to_str(a[2]).unwrap());
         }
 
         if a.len() > 3 {
@@ -461,31 +413,27 @@ fn utf8_nth() {
 }
 
 #[cfg(not(feature = "assume_valid_str"))]
-#[test]
 fn try_to_str() {
     test_utf8! {
         v, a,
         for &arg in a {
             if v {
                 assert_eq!(
-                    snailx::bench_helpers::try_to_str(arg),
+                    snailx::test_helpers::try_to_str(arg),
                     Some(unsafe {
-                        snailx::switch!(
-                            core::str::from_utf8_unchecked(
-                                core::slice::from_raw_parts(arg, strlen(arg))
-                            )
+                        core::str::from_utf8_unchecked(
+                            core::slice::from_raw_parts(arg, strlen(arg))
                         )
                     })
                 );
             } else {
-                assert!(snailx::bench_helpers::try_to_str(arg).is_none());
+                assert!(snailx::test_helpers::try_to_str(arg).is_none());
             }
         }
     }
 }
 
 #[cfg(not(feature = "assume_valid_str"))]
-#[test]
 fn utf8_iter_no_invalid() {
     test_utf8! {
         v, a,
@@ -498,10 +446,8 @@ fn utf8_iter_no_invalid() {
                assert_eq!(
                     arg,
                     Some(unsafe {
-                        snailx::switch!(
-                            core::str::from_utf8_unchecked(
-                                core::slice::from_raw_parts(a[i], strlen(a[i]))
-                            )
+                        core::str::from_utf8_unchecked(
+                            core::slice::from_raw_parts(a[i], strlen(a[i]))
                         )
                     })
                 );
@@ -513,7 +459,6 @@ fn utf8_iter_no_invalid() {
 }
 
 #[cfg(not(feature = "assume_valid_str"))]
-#[test]
 fn utf8_nth_no_invalid() {
     test_utf8! {
         v, a,
@@ -523,15 +468,13 @@ fn utf8_nth_no_invalid() {
 
         if v {
             assert_eq!(
-                    arg,
-                    Some(unsafe {
-                        snailx::switch!(
-                            core::str::from_utf8_unchecked(
-                                core::slice::from_raw_parts(a[1], strlen(a[1]))
-                            )
-                        )
-                    })
-                );
+                arg,
+                Some(unsafe {
+                    core::str::from_utf8_unchecked(
+                        core::slice::from_raw_parts(a[1], strlen(a[1]))
+                    )
+                })
+            );
         } else {
             assert!(arg.is_none());
         }
@@ -539,7 +482,6 @@ fn utf8_nth_no_invalid() {
 }
 
 #[cfg(not(feature = "assume_valid_str"))]
-#[test]
 fn utf8_skips_invalid() {
     let a = unsafe { set_args_utf8(2) };
 
@@ -548,19 +490,13 @@ fn utf8_skips_invalid() {
     assert_eq!(
         args.next(),
         Some(unsafe {
-            snailx::switch!(core::str::from_utf8_unchecked(core::slice::from_raw_parts(
-                a[0],
-                strlen(a[0])
-            )))
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(a[0], strlen(a[0])))
         })
     );
     assert_eq!(
         args.next(),
         Some(unsafe {
-            snailx::switch!(core::str::from_utf8_unchecked(core::slice::from_raw_parts(
-                a[2],
-                strlen(a[2])
-            )))
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(a[2], strlen(a[2])))
         })
     );
     assert!(args.next().is_none());
@@ -569,7 +505,6 @@ fn utf8_skips_invalid() {
 // reversed iteration tests
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn iter_count_back() {
     test_i! {
         a,
@@ -585,7 +520,6 @@ fn iter_count_back() {
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn cstr_iter_back() {
     test_i! {
         a,
@@ -599,7 +533,6 @@ fn cstr_iter_back() {
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn os_iter_back() {
     test_i! {
         a,
@@ -607,13 +540,12 @@ fn os_iter_back() {
 
         for i in (0..a.len()).rev() {
             let arg = args.next_back().unwrap();
-            assert_eq!(arg, snailx::bench_helpers::to_osstr(a[i]).unwrap());
+            assert_eq!(arg, snailx::test_helpers::to_osstr(a[i]).unwrap());
         }
     }
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn os_count_back() {
     test_i! {
         a,
@@ -629,7 +561,6 @@ fn os_count_back() {
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn cstr_nth_back() {
     test_i! {
         a,
@@ -655,7 +586,6 @@ fn cstr_nth_back() {
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn os_nth_back() {
     test_i! {
         a,
@@ -664,13 +594,13 @@ fn os_nth_back() {
         if !a.is_empty() {
             assert_eq!(
                 args.nth_back(0).unwrap(),
-                snailx::bench_helpers::to_osstr(a[a.len() - 1]).unwrap()
+                snailx::test_helpers::to_osstr(a[a.len() - 1]).unwrap()
             );
         }
         if a.len() > 2 {
             assert_eq!(
                 args.nth_back(1).unwrap(),
-                snailx::bench_helpers::to_osstr(a[a.len() - 3]).unwrap()
+                snailx::test_helpers::to_osstr(a[a.len() - 3]).unwrap()
             );
         }
 
@@ -681,7 +611,6 @@ fn os_nth_back() {
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn utf8_iter_back() {
     test_i! {
         a,
@@ -689,13 +618,12 @@ fn utf8_iter_back() {
 
         for i in (0..a.len()).rev() {
             let arg = args.next_back().unwrap();
-            assert_eq!(arg, snailx::bench_helpers::try_to_str(a[i]).unwrap());
+            assert_eq!(arg, snailx::test_helpers::try_to_str(a[i]).unwrap());
         }
     }
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn utf8_count_back() {
     test_i! {
         a,
@@ -711,7 +639,6 @@ fn utf8_count_back() {
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn utf8_nth_back() {
     test_i! {
         a,
@@ -720,13 +647,13 @@ fn utf8_nth_back() {
         if !a.is_empty() {
             assert_eq!(
                 args.nth_back(0).unwrap(),
-                snailx::bench_helpers::try_to_str(a[a.len() - 1]).unwrap()
+                snailx::test_helpers::try_to_str(a[a.len() - 1]).unwrap()
             );
         }
         if a.len() > 2 {
             assert_eq!(
                 args.nth_back(1).unwrap(),
-                snailx::bench_helpers::try_to_str(a[a.len() - 3]).unwrap()
+                snailx::test_helpers::try_to_str(a[a.len() - 3]).unwrap()
             );
         }
 
@@ -739,7 +666,6 @@ fn utf8_nth_back() {
 // utf-8 reversed tests for invalid/mixed data
 
 #[cfg(all(not(feature = "assume_valid_str"), feature = "rev_iter"))]
-#[test]
 fn utf8_iter_no_invalid_back() {
     test_utf8! {
         v, a,
@@ -753,10 +679,10 @@ fn utf8_iter_no_invalid_back() {
                 assert_eq!(
                     arg,
                     Some(unsafe {
-                        snailx::switch!(core::str::from_utf8_unchecked(core::slice::from_raw_parts(
+                        core::str::from_utf8_unchecked(core::slice::from_raw_parts(
                             a[idx],
                             strlen(a[idx])
-                        )))
+                        ))
                     })
                 );
             } else {
@@ -767,7 +693,6 @@ fn utf8_iter_no_invalid_back() {
 }
 
 #[cfg(all(not(feature = "assume_valid_str"), feature = "rev_iter"))]
-#[test]
 fn utf8_nth_no_invalid_back() {
     test_utf8! {
         v, a,
@@ -780,10 +705,10 @@ fn utf8_nth_no_invalid_back() {
             assert_eq!(
                 arg,
                 Some(unsafe {
-                    snailx::switch!(core::str::from_utf8_unchecked(core::slice::from_raw_parts(
+                    core::str::from_utf8_unchecked(core::slice::from_raw_parts(
                         a[idx],
                         strlen(a[idx])
-                    )))
+                    ))
                 })
             );
         } else {
@@ -793,7 +718,6 @@ fn utf8_nth_no_invalid_back() {
 }
 
 #[cfg(all(not(feature = "assume_valid_str"), feature = "rev_iter"))]
-#[test]
 fn utf8_skips_invalid_back() {
     let a = unsafe { set_args_utf8(2) };
 
@@ -802,19 +726,13 @@ fn utf8_skips_invalid_back() {
     assert_eq!(
         args.next_back(),
         Some(unsafe {
-            snailx::switch!(core::str::from_utf8_unchecked(core::slice::from_raw_parts(
-                a[2],
-                strlen(a[2])
-            )))
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(a[2], strlen(a[2])))
         })
     );
     assert_eq!(
         args.next_back(),
         Some(unsafe {
-            snailx::switch!(core::str::from_utf8_unchecked(core::slice::from_raw_parts(
-                a[0],
-                strlen(a[0])
-            )))
+            core::str::from_utf8_unchecked(core::slice::from_raw_parts(a[0], strlen(a[0])))
         })
     );
     assert!(args.next_back().is_none());
@@ -822,7 +740,6 @@ fn utf8_skips_invalid_back() {
 
 // fold/rfold tests
 
-#[test]
 fn cstr_fold_count() {
     test_i! {
         a,
@@ -833,7 +750,6 @@ fn cstr_fold_count() {
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn cstr_rfold_count() {
     test_i! {
         a,
@@ -842,7 +758,6 @@ fn cstr_rfold_count() {
     }
 }
 
-#[test]
 fn cstr_fold_strlen_sum() {
     test_i! {
         a,
@@ -855,7 +770,6 @@ fn cstr_fold_strlen_sum() {
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn cstr_rfold_strlen_sum() {
     test_i! {
         a,
@@ -867,7 +781,6 @@ fn cstr_rfold_strlen_sum() {
     }
 }
 
-#[test]
 fn utf8_fold_collect_correct() {
     test_i! {
         a,
@@ -877,14 +790,13 @@ fn utf8_fold_collect_correct() {
         });
         let expect: Vec<_> = a
             .iter()
-            .filter_map(|&p| snailx::bench_helpers::try_to_str(p))
+            .filter_map(|&p| snailx::test_helpers::try_to_str(p))
             .collect();
         assert_eq!(got.as_slice(), expect.as_slice());
     }
 }
 
 #[cfg(feature = "rev_iter")]
-#[test]
 fn utf8_rfold_collect_correct() {
     test_i! {
         a,
@@ -894,11 +806,86 @@ fn utf8_rfold_collect_correct() {
         });
         let expect: Vec<_> = a
             .iter()
-            .filter_map(|&p| snailx::bench_helpers::try_to_str(p))
+            .filter_map(|&p| snailx::test_helpers::try_to_str(p))
             .rev()
             .collect();
         assert_eq!(got.as_slice(), expect.as_slice());
     }
 }
 
-// the parser is tested in parser_tests.rs
+// All tests run sequentially because set_argc_argv() modifies process-global state.
+#[test]
+fn args_tests() {
+    // basic functionality
+    _strlen_correct();
+
+    // count tests
+    iter_count();
+    len();
+
+    // content tests
+    cstrs_correct();
+    slice_correct();
+    os_correct();
+    slice();
+    cstr_iter();
+    os_iter();
+    os_count();
+    cstr_nth();
+    os_nth();
+    cstr_size_hint_and_len();
+    utf8_size_hint();
+    os_size_hint_and_len();
+
+    // UTF-8 tests
+    utf8_correct();
+    utf8_iter();
+    utf8_count();
+    utf8_nth();
+
+    #[cfg(not(feature = "assume_valid_str"))]
+    {
+        try_to_str();
+        utf8_iter_no_invalid();
+        utf8_nth_no_invalid();
+        utf8_skips_invalid();
+    }
+
+    // reversed iteration tests
+    #[cfg(feature = "rev_iter")]
+    {
+        iter_count_back();
+        cstr_iter_back();
+        os_iter_back();
+        os_count_back();
+        cstr_nth_back();
+        os_nth_back();
+        utf8_iter_back();
+        utf8_count_back();
+        utf8_nth_back();
+    }
+
+    // reversed UTF-8 tests for invalid/mixed data
+    #[cfg(all(not(feature = "assume_valid_str"), feature = "rev_iter"))]
+    {
+        utf8_iter_no_invalid_back();
+        utf8_nth_no_invalid_back();
+        utf8_skips_invalid_back();
+    }
+
+    // fold/rfold tests
+    cstr_fold_count();
+
+    #[cfg(feature = "rev_iter")]
+    cstr_rfold_count();
+
+    cstr_fold_strlen_sum();
+
+    #[cfg(feature = "rev_iter")]
+    cstr_rfold_strlen_sum();
+
+    utf8_fold_collect_correct();
+
+    #[cfg(feature = "rev_iter")]
+    utf8_rfold_collect_correct();
+}

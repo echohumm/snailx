@@ -1,32 +1,33 @@
 // tests for the indexing parser.
 //
-// `set_argc_argv` swaps a process-global, so everything runs in one #[test] (one thread, one case at
-// a time) instead of one test per case.
+// `set_argc_argv` swaps a process-global, so everything runs in one #[test] (one thread, one case
+// at a time) instead of one test per case.
 
 extern crate snailx;
 
-use std::ffi::CString;
-
-use snailx::parser::{
-    Error, Parser,
-    indexing::{IndexingParser, IndexingParserBuilder, OptRule}
+use {
+    snailx::parser::{
+        Error,
+        indexing::{OptRule, Parser, ParserBuilder}
+    },
+    std::{ffi::CString, panic::UnwindSafe}
 };
 
-fn parse<F>(args: &[&str], configure: F) -> Result<IndexingParser, Error>
+fn parse<F>(args: &[&str], configure: F) -> Result<Parser, Error>
 where
-    F: FnOnce(IndexingParserBuilder) -> IndexingParserBuilder
+    F: FnOnce(ParserBuilder) -> ParserBuilder
 {
-    // leaked on purpose: the parser hands out `&'static str`s pointing into argv.
+    // leaked on purpose: the parser hands out &'static str's pointing into argv.
     let ptrs: Vec<*const u8> =
         args.iter().map(|a| CString::new(*a).unwrap().into_raw() as *const u8).collect();
     let ptrs: &'static [*const u8] = Box::leak(ptrs.into_boxed_slice());
     unsafe {
         snailx::direct::set_argc_argv(ptrs.len() as u32, ptrs.as_ptr());
     }
-    configure(IndexingParserBuilder::new().set_first_prog_check(|_| true)).build()
+    configure(ParserBuilder::new().set_first_prog_check(|_| true)).build()
 }
 
-fn std_rules(b: IndexingParserBuilder) -> IndexingParserBuilder {
+fn std_rules(b: ParserBuilder) -> ParserBuilder {
     b.push_rule(OptRule::new_auto("verbose"))
         .push_rule(OptRule::new("count").set_short('n').set_long("count").set_val_count(1))
         .push_rule(OptRule::new_auto("output").set_val_count(1).set_required(true))
@@ -35,7 +36,7 @@ fn std_rules(b: IndexingParserBuilder) -> IndexingParserBuilder {
         .push_positional_name("input", 0)
 }
 
-fn vals(p: &IndexingParser, name: &'static str) -> Result<Vec<&'static str>, Error> {
+fn vals(p: &Parser, name: &'static str) -> Result<Vec<&'static str>, Error> {
     p.option(name).map(|v| v.collect())
 }
 
@@ -126,20 +127,46 @@ fn indexing_parser() {
     );
 
     // required flags can be satisfied (used to be impossible)
-    let req_flag = |b: IndexingParserBuilder| b.push_rule(OptRule::new_auto("yes").set_required(true));
+    let req_flag = |b: ParserBuilder| b.push_rule(OptRule::new_auto("yes").set_required(true));
     assert!(parse(&["prog", "-y"], req_flag).unwrap().flag("yes"));
-    assert_eq!(
-        parse(&["prog"], req_flag).err(),
-        Some(Error::MissingRequired(vec!["yes"]))
-    );
+    assert_eq!(parse(&["prog"], req_flag).err(), Some(Error::MissingRequired(vec!["yes"])));
 
     // names outside of the positional range are dropped (and noted on stderr in debug builds)
     let p = parse(&["prog", "a"], |b| {
-        b.set_positional_range(0..=3)
-            .push_positional_name("in", 0)
-            .push_positional_name("far", 9)
+        b.set_positional_range(0..=3).push_positional_name("in", 0).push_positional_name("far", 9)
     })
     .unwrap();
     assert_eq!(p.named_positional("in"), Ok("a"));
     assert_eq!(p.named_positional("far"), Err(Error::NotFound));
+
+    assert_eq!(parse(&["prog", "--val", "x"], |b| b).err(), Some(Error::UnknownOption("--val")));
+    assert_eq!(parse(&["prog", "--val=3"], |b| b).err(), Some(Error::UnknownOption("--val=3")));
+    assert_eq!(parse(&["prog", "-q"], |b| b).err(), Some(Error::UnknownOption("-q")));
+    assert_eq!(
+        parse(&["prog", "--output", "o", "-vq"], std_rules).err(),
+        Some(Error::UnknownOption("-vq"))
+    );
+    let p =
+        parse(&["prog", "--output", "o", "--val", "-qv"], |b| std_rules(b).set_allow_unknown(true))
+            .unwrap();
+    assert!(p.flag("verbose"));
+    // an unknown-looking value is still a value
+    let p = parse(&["prog", "--output", "--val"], std_rules).unwrap();
+    assert_eq!(vals(&p, "output"), Ok(vec!["--val"]));
+
+    // flag typo panics in debug builds
+    should_panic(
+        || {
+            parse(&["prog", "--output", "o"], std_rules).unwrap().flag("verbos");
+        },
+        "no rule is named `verbos`"
+    );
+}
+
+fn should_panic<F: FnMut() + UnwindSafe>(f: F, expected: &'static str) {
+    let result = std::panic::catch_unwind(f);
+    let panic = result.expect_err("test did not panic");
+    let message = panic.downcast_ref::<String>().map(String::as_str).unwrap_or("");
+
+    assert!(message.contains(expected), "unexpected panic message: \"{}\"", message);
 }

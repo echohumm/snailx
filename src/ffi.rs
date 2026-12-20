@@ -22,10 +22,10 @@ extern "C" {
 pub mod minimal_cstr {
     extern crate core;
 
-    use super::{c_char, strlen};
-    import! {
-        {cmp::PartialEq, marker::PhantomData}
-    }
+    use {
+        super::{c_char, strlen},
+        core::{cmp::PartialEq, marker::PhantomData}
+    };
 
     // TODO: make this a full-fledged CStr implementation so no need for to_stdlib
 
@@ -138,8 +138,7 @@ pub mod minimal_cstr {
             // SAFETY: from_ptr requires that the pointer is a valid CStr
             unsafe {
                 assume!(!self.inner.is_null());
-                let bytes =
-                    switch!(core::slice::from_raw_parts(self.inner, strlen(self.inner.cast()) + 1));
+                let bytes = core::slice::from_raw_parts(self.inner, strlen(self.inner.cast()) + 1);
                 assume!(
                     !bytes.is_empty() && bytes[bytes.len() - 1] == 0,
                     "CStr does not end with null byte"
@@ -174,8 +173,7 @@ pub mod minimal_cstr {
             // SAFETY: from_ptr requires that the pointer is a valid CStr
             unsafe {
                 assume!(!self.inner.is_null());
-                let bytes =
-                    switch!(core::slice::from_raw_parts(self.inner, strlen(self.inner.cast()) + 1));
+                let bytes = core::slice::from_raw_parts(self.inner, strlen(self.inner.cast()) + 1);
                 assume!(
                     !bytes.is_empty() && bytes[bytes.len() - 1] == 0,
                     "CStr does not end with null byte"
@@ -226,7 +224,7 @@ pub mod minimal_cstr {
                 dbg,
                 {
                     let len = strlen(p.cast());
-                    let bytes = switch!(core::slice::from_raw_parts(p, len + 1));
+                    let bytes = core::slice::from_raw_parts(p, len + 1);
                     !bytes.is_empty() && bytes[len] == 0
                 },
                 "CStr does not end with null byte"

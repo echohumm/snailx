@@ -17,38 +17,14 @@
 // TODO: break up big files, types, and modules (indexing_parser specifically lol)
 
 #![cfg_attr(not(feature = "std"), no_std)]
-#![no_implicit_prelude]
 #![deny(missing_docs)]
 #![allow(clippy::use_self, clippy::similar_names, clippy::cast_lossless, clippy::doc_markdown)]
 
 #[cfg(feature = "alloc")] extern crate alloc;
+#[cfg(feature = "std")] extern crate core;
 
 #[cfg(not(any(unix, target_vendor = "apple")))]
 compile_error!("snailx only supports Unix and macOS");
-
-macro_rules! import {
-    ($($v:tt)*) => {
-        #[cfg(feature = "std")]
-        use std::$($v)*;
-        #[cfg(not(feature = "std"))]
-        use core::$($v)*;
-    };
-}
-
-#[cfg_attr(feature = "__bench", macro_export)]
-/// helper macro to switch between `std` and `core` based on whether `no_std` is on.
-macro_rules! switch {
-    (core::$($v:tt)*) => {{
-        #[cfg(feature = "std")]
-        {
-            ::std::$($v)*
-        }
-        #[cfg(not(feature = "std"))]
-        {
-            ::core::$($v)*
-        }
-    }};
-}
 
 macro_rules! assume {
     // completely unreachable branches
@@ -58,7 +34,7 @@ macro_rules! assume {
             // SAFETY: this is unreachable
             #[allow(unused_unsafe)]
             unsafe {
-                switch!(core::hint::unreachable_unchecked(););
+                core::hint::unreachable_unchecked();
             }
         }
     };
@@ -69,7 +45,7 @@ macro_rules! assume {
             // SAFETY: this is unreachable
             #[allow(unused_unsafe)]
             unsafe {
-                switch!(core::hint::unreachable_unchecked(););
+                core::hint::unreachable_unchecked();
             }
         }
     };
@@ -87,7 +63,7 @@ macro_rules! assume {
         match $e {
             $exp($in_name) => $in_name,
             #[allow(unused_unsafe)]
-            _ => unsafe { switch!(core::hint::unreachable_unchecked();) },
+            _ => unsafe { core::hint::unreachable_unchecked(); },
         }
     };
 
@@ -102,7 +78,7 @@ macro_rules! assume {
             #[cfg(not(debug_assertions))]
             #[allow(unused_unsafe)]
             unsafe {
-                switch!(core::hint::unreachable_unchecked(););
+                core::hint::unreachable_unchecked();
             }
         }
     };
@@ -113,11 +89,9 @@ mod ffi;
 
 mod iter;
 
-#[cfg(any(feature = "indexing_parser", feature = "non_indexing_parser"))]
+#[cfg(feature = "indexing_parser")]
 /// Everything related to argument parsing.
 pub mod parser;
-
-#[cfg(any(debug_assertions, not(feature = "assume_valid_str")))] mod str_checks;
 
 #[cfg(any(feature = "to_core_cstr", feature = "std"))] pub use ffi::minimal_cstr::StdCStr;
 pub use {
@@ -125,22 +99,21 @@ pub use {
     iter::{args::*, mapped_args::*}
 };
 
-#[cfg(feature = "__bench")]
+#[cfg(feature = "__test")]
 #[allow(missing_docs)]
 #[doc(hidden)]
-pub mod bench_helpers {
+pub mod test_helpers {
     pub use {ffi::strlen, helpers::*, iter::len};
 }
 
 mod helpers {
-    import! {
-        {
-            mem::transmute,
+    use {
+        crate::ffi::strlen,
+        core::{
             option::Option::{self, Some},
             slice
         }
-    }
-    use crate::ffi::strlen;
+    };
 
     #[inline]
     #[allow(
@@ -150,6 +123,7 @@ mod helpers {
         missing_docs
     )]
     pub fn try_to_str(p: *const u8) -> Option<&'static str> {
+        // TOFIX: WHAT THE FUCK IS THIS?? I MADE IT A BIT BETTER BUT WHAT????????!!!
         // SAFETY: only called internally with valid CStr pointers from argv
         unsafe {
             assume!(!p.is_null());
@@ -163,20 +137,14 @@ mod helpers {
             let str_bytes = slice::from_raw_parts(p, len);
 
             #[cfg(not(feature = "assume_valid_str"))]
-            if crate::str_checks::is_valid_utf8(str_bytes) {
-                Some(transmute::<&'static [u8], &'static str>(str_bytes))
-            } else {
-                switch!(core::option::Option::None)
+            {
+                // TODO: not discard this err
+                core::str::from_utf8(str_bytes).ok()
             }
 
             #[cfg(feature = "assume_valid_str")]
             {
-                assume!(
-                    dbg,
-                    crate::str_checks::is_valid_utf8(str_bytes),
-                    "invalid UTF-8 in CStr during conversion to str"
-                );
-                Some(transmute::<&'static [u8], &'static str>(str_bytes))
+                Ok(core::str::from_utf8_unchecked(str_bytes))
             }
         }
     }
@@ -195,7 +163,7 @@ mod helpers {
             assume!(!p.is_null());
             let len = strlen(p.cast());
             assume!(!len == 0);
-            Some(&*(switch!(core::ptr::slice_from_raw_parts(p, len)) as *const ::std::ffi::OsStr))
+            Some(&*(core::ptr::slice_from_raw_parts(p, len) as *const ::std::ffi::OsStr))
         }
     }
 

@@ -2,7 +2,7 @@
 
 [package]
 name = "snailx"
-version = "0.9.0"
+version = "0.9.1"
 authors = ["echohumm <echo0humm@gmail.com>"]
 edition = "2015"
 rust-version = "1.48.0"
@@ -13,7 +13,7 @@ keywords = ["argv", "arguments", "cli", "no_std", "zero-allocation"]
 categories = ["command-line-interface", "no-std::no-alloc", "os::unix-apis"]
 readme = "README.md"
 build = "build.rs"
-exclude = ["/src/main.rs", "/extra/", "generated/"]
+include = ["/src/", "/build.rs", "/Cargo.toml", "/LICENSE-GPL", "LICENSE-MIT", "README.md"]
 
 [package.metadata.docs.rs]
 features = ["std", "to_core_cstr", "indexing_parser", "infallible_map", "rev_iter"]
@@ -26,30 +26,9 @@ __test_cause_ub = []
 ## enables main.rs to be built below 1.66.0
 __testing_bl_166 = []
 
-## benchmarking with std
-### with str checks
-__full_pure_bench = ["__pure_bench", "std"]
-### with str checks but infallible mapping optimizations
-__full_pure_opt_bench = ["__pure_opt_bench", "std"]
-### without str checks
-__full_opt_bench = ["__opt_bench", "std"]
-### worst case scenario
-__full_worst_bench = ["__worst_bench", "std"]
+__test = []
 
-## benchmarking without std
-### with str checks
-__pure_bench = ["__bench", "no_cold"]
-### with str checks but infallible mapping optimizations
-__pure_opt_bench = ["__pure_bench", "infallible_map"]
-### without str checks
-__opt_bench = ["__pure_bench", "infallible_map", "assume_valid_str"]
-### worst case scenario
-__worst_bench = ["__bench"]
-
-## for access to helpers to benchmark them
-__bench = []
-
-default = ["indexing_parser"]
+default = ["indexing_parser", "infallible_map"]
 
 # actual features
 ## enables osstr functions and snailx::CStr::to_stdlib
@@ -68,7 +47,6 @@ infallible_map = []
 rev_iter = []
 ## allows the use of the rust alloc crate
 alloc = []
-non_indexing_parser = []
 indexing_parser = ["alloc", "std"]
 
 full = ["std", "infallible_map", "rev_iter"]
@@ -76,20 +54,9 @@ full = ["std", "infallible_map", "rev_iter"]
 [[test]]
 name = "tests_gen"
 path = "extra/tests.rs"
-required-features = ["__bench", "std"]
+required-features = ["__test", "std"]
 
 [[test]]
 name = "parser_tests"
 path = "extra/parser_tests.rs"
 required-features = ["indexing_parser"]
-
-# commented out until usage because it's a higher msrv than the crate
-
-#[[bench]]
-#name = "bench_gen"
-#path = "extra/bench.rs"
-#harness = false
-#required-features = ["__bench"]
-#
-#[dev-dependencies]
-#criterion = "0.7.0"

@@ -3,16 +3,12 @@ use {
         CStr,
         direct::argc_argv,
         helpers::try_to_str,
-        parser::{EMPTY_STR, Error, INDICATOR, OptValues, Parser}
+        parser::{EMPTY_STR, Error, INDICATOR, OptValues}
     },
-    alloc::{boxed::Box, vec::Vec}
-};
-
-import! {
-    {
+    alloc::{boxed::Box, collections::BTreeMap, vec::Vec},
+    core::{
         clone::Clone,
         cmp::min,
-        collections::{BTreeMap, HashMap},
         default::Default,
         fmt::{Debug, Formatter, Result as FmtRes},
         hint::unreachable_unchecked,
@@ -25,12 +21,16 @@ import! {
         result::Result::{self, Err, Ok},
         slice,
         write,
-        writeln,
-    }
-}
+        writeln
+    },
+    std::collections::HashMap
+};
 
-// TOFIX: unknown options are ignored, should have strict mode which throws warning/error
-// TOFIX: flag() silently returns false if the option doesn't exist, should have debug popup
+// 1. (2 but 1 cause easy) helptext (usage() built from optrules)
+//
+// 2. (3) miri + fuzzing
+//
+// 3. (1) negative positionals, treat -5 as a positional when no rule uses 5 as a short
 
 macro_rules! tri {
     (str:$i:ident $e:expr) => {
@@ -71,7 +71,7 @@ fn null_slice() -> *const [*const u8] {
 /// were found adds roughly ~24 bytes per *required* option. Actual numbers depend on target pointer
 /// width, allocator, etc. If you need low memory usage, benchmark to determine actual memory usage
 /// first.
-pub struct IndexingParser {
+pub struct Parser {
     // program name. empty = None
     prog: &'static str,
     // map correlating option names to their values. BTreeMap for its auto-sorting properties,
@@ -80,100 +80,113 @@ pub struct IndexingParser {
     // the values of positionals. elem 0 = first positional, elem 1 = second, etc.
     positionals: Vec<&'static str>,
     // map correlating the names of named positionals to their indexes.
-    positional_names: HashMap<&'static str, usize>
+    positional_names: HashMap<&'static str, usize>,
+    // whether options that match no rule are ignored (true) or an error (false)
+    allow_unknown: bool,
+    // names of all rules, so flag()/option() can catch typos. debug builds only, so release
+    // builds carry no extra state.
+    #[cfg(debug_assertions)]
+    known: Vec<&'static str>
 }
 
-/// A builder for an [`IndexingParser`].
+/// A builder for an [`Parser`].
 ///
-/// Holds all configuration values and, upon being built, creates an `IndexingParser` and calls
-/// [`parse`](IndexingParser::parse) with the contained configuration values.
-pub struct IndexingParserBuilder {
+/// Holds all configuration values and, upon being built, creates an `Parser` and calls
+/// [`parse`](Parser::parse) with the contained configuration values.
+pub struct ParserBuilder {
     rules: Vec<OptRule>,
     positional_range: RangeInclusive<usize>,
     positional_names: Vec<(&'static str, usize)>,
     first_prog_check: Box<dyn Fn(&'static str) -> bool>,
-    allow_multiple_short_vals: bool
+    allow_multiple_short_vals: bool,
+    allow_unknown: bool
 }
 
-impl Default for IndexingParserBuilder {
+impl Default for ParserBuilder {
     fn default() -> Self {
-        IndexingParserBuilder::new()
+        ParserBuilder::new()
     }
 }
 
-impl IndexingParserBuilder {
-    /// Creates a new [`IndexingParserBuilder`].
+impl ParserBuilder {
+    /// Creates a new [`ParserBuilder`].
     #[must_use]
     #[inline]
-    pub fn new() -> IndexingParserBuilder {
-        IndexingParserBuilder {
+    pub fn new() -> ParserBuilder {
+        ParserBuilder {
             rules: Vec::new(),
             positional_range: 0..=usize::MAX,
             positional_names: Vec::new(),
             first_prog_check: Box::new(|_| true),
-            allow_multiple_short_vals: false
+            allow_multiple_short_vals: false,
+            allow_unknown: false
         }
     }
 
     // setters/pushers
 
     /// Sets the rules that describe recognized options.
-    #[must_use = "this moves and returns the IndexingParserBuilder, so it can be chained"]
-    pub fn set_rules(mut self, iter: impl Iterator<Item = OptRule>) -> IndexingParserBuilder {
+    #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
+    pub fn set_rules(mut self, iter: impl Iterator<Item = OptRule>) -> ParserBuilder {
         self.rules = iter.collect();
         self
     }
 
     /// Adds a rule to the list of recognized options.
-    #[must_use = "this moves and returns the IndexingParserBuilder, so it can be chained"]
-    pub fn push_rule(mut self, rule: OptRule) -> IndexingParserBuilder {
+    #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
+    pub fn push_rule(mut self, rule: OptRule) -> ParserBuilder {
         self.rules.push(rule);
         self
     }
 
     /// Sets the range of valid positional counts.
-    #[must_use = "this moves and returns the IndexingParserBuilder, so it can be chained"]
-    pub const fn set_positional_range(
-        mut self,
-        range: RangeInclusive<usize>
-    ) -> IndexingParserBuilder {
+    #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
+    pub const fn set_positional_range(mut self, range: RangeInclusive<usize>) -> ParserBuilder {
         self.positional_range = range;
         self
     }
 
     /// Sets the positional name pairs.
-    #[must_use = "this moves and returns the IndexingParserBuilder, so it can be chained"]
+    #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
     pub fn set_positionals_names(
         mut self,
         iter: impl Iterator<Item = (&'static str, usize)>
-    ) -> IndexingParserBuilder {
+    ) -> ParserBuilder {
         self.positional_names = iter.collect();
         self
     }
 
     /// Adds a positional name pair to the list of positional names.
-    #[must_use = "this moves and returns the IndexingParserBuilder, so it can be chained"]
-    pub fn push_positional_name(mut self, name: &'static str, idx: usize) -> IndexingParserBuilder {
+    #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
+    pub fn push_positional_name(mut self, name: &'static str, idx: usize) -> ParserBuilder {
         self.positional_names.push((name, idx));
         self
     }
 
     // TODO: don't require check: 'static
     /// Sets the function used to identify the program executable in the first argument.
-    #[must_use = "this moves and returns the IndexingParserBuilder, so it can be chained"]
+    #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
     pub fn set_first_prog_check(
         mut self,
         check: impl Fn(&'static str) -> bool + 'static
-    ) -> IndexingParserBuilder {
+    ) -> ParserBuilder {
         self.first_prog_check = Box::new(check);
         self
     }
 
     /// Sets whether to allow "-nm 100 100" syntax (`true`) or "-n1000" (`false`) syntax. For a
     /// parser more similar to existing standards, this should be `false`.
-    #[must_use = "this moves and returns the IndexingParserBuilder, so it can be chained"]
-    pub const fn set_allow_multiple_short_vals(mut self, allow: bool) -> IndexingParserBuilder {
+    #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
+    pub const fn set_allow_multiple_short_vals(mut self, allow: bool) -> ParserBuilder {
         self.allow_multiple_short_vals = allow;
+        self
+    }
+
+    /// Sets whether options that match no rule are ignored (`true`) or make parsing fail with
+    /// [`Error::UnknownOption`] (`false`, the default).
+    #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
+    pub const fn set_allow_unknown(mut self, allow: bool) -> ParserBuilder {
+        self.allow_unknown = allow;
         self
     }
 
@@ -221,14 +234,20 @@ impl IndexingParserBuilder {
         self.allow_multiple_short_vals
     }
 
-    /// Builds the [`IndexingParser`] by instantiating one and calling its
-    /// [`parse`](IndexingParser::parse) method with the contained configuration.
+    /// Gets the strictness for unrecognized arguments.
+    #[must_use]
+    pub const fn allow_unknown(&self) -> bool {
+        self.allow_unknown
+    }
+
+    /// Builds the [`Parser`] by instantiating one and calling its
+    /// [`parse`](Parser::parse) method with the contained configuration.
     ///
     /// # Errors
     ///
-    /// See [`parse`](IndexingParser::parse).
-    pub fn build(self) -> Result<IndexingParser, Error> {
-        let mut parser = IndexingParser::new();
+    /// See [`parse`](Parser::parse).
+    pub fn build(self) -> Result<Parser, Error> {
+        let mut parser = Parser::new(self.allow_unknown);
         parser
             .parse(
                 &self.rules,
@@ -241,19 +260,22 @@ impl IndexingParserBuilder {
     }
 }
 
-impl IndexingParser {
-    /// Creates a new [`IndexingParser`].
+impl Parser {
+    /// Creates a new [`Parser`].
     ///
     /// Does not parse arguments. Call [`parse`] before accessing results.
     #[allow(clippy::new_without_default, clippy::inline_always)]
     #[must_use]
     #[inline]
-    pub fn new() -> IndexingParser {
-        IndexingParser {
+    pub fn new(allow_unknown: bool) -> Parser {
+        Parser {
             prog: EMPTY_STR,
             option_index: BTreeMap::new(),
             positionals: Vec::new(),
-            positional_names: HashMap::new()
+            positional_names: HashMap::new(),
+            allow_unknown,
+            #[cfg(debug_assertions)]
+            known: Vec::new()
         }
     }
 
@@ -267,13 +289,13 @@ impl IndexingParser {
 
     /// Parses program arguments using the provided rules.
     // ///
-    // /// Prefer using [`IndexingParserBuilder`] as it greatly simplifies this and provides
+    // /// Prefer using [`ParserBuilder`] as it greatly simplifies this and provides
     // /// defaults.
     ///
     /// - `rules`: slice of `OptRule`s that describes recognized options.
     /// - `positional_range`: range of valid positional counts.
     /// - `positional_names`: names associated with positional indices, allowing for access via
-    ///   [`named_positional`](IndexingParser::named_positional).
+    ///   [`named_positional`](Parser::named_positional).
     /// - `is_first_prog`: callback that identifies the program executable in the first arg.
     /// - `allow_multiple_short_vals`: whether to allow "-nm 100 100" syntax (`true`) or "-n1000"
     ///   (`false`) syntax. For a parser more similar to existing standards, this should be `false`.
@@ -300,6 +322,10 @@ impl IndexingParser {
         {
             // already parsed
             return Ok(());
+        }
+        #[cfg(debug_assertions)]
+        {
+            self.known = rules.iter().map(|r| r.name()).collect();
         }
         let (argc, argv) = argc_argv();
         let len = argc as usize;
@@ -376,7 +402,7 @@ impl IndexingParser {
                                 max_idx - i,
                                 &mut i,
                                 next
-                            );
+                            )?;
                         }
                         (Some(INDICATOR), Some(INDICATOR), None) => {
                             // end-of-args marker --
@@ -393,7 +419,7 @@ impl IndexingParser {
                                 &mut i,
                                 next,
                                 allow_multiple_short_vals
-                            );
+                            )?;
                         }
                         // no need for (Some('-'), None, None), the stdin shorthand as it's just a
                         //  positional, so the below catches it
@@ -440,6 +466,75 @@ impl IndexingParser {
             .map_or(Err(Error::NotFound), |n| self.positional(*n).ok_or(Error::NoValue))
     }
 
+    /// Returns program name if detected by `is_first_prog` during `parse`.
+    /// Otherwise `None`.
+    #[inline]
+    pub fn prog_name(&self) -> Option<&'static str> {
+        if self.prog.is_empty() { None } else { Some(self.prog) }
+    }
+
+    /// Returns the number of positional arguments parsed.
+    #[inline]
+    pub fn positional_count(&self) -> usize {
+        self.positionals.len()
+    }
+
+    /// Returns the `n`th positional argument, or `None` if it does not exist.
+    #[inline]
+    pub fn positional(&self, n: usize) -> Option<&'static str> {
+        self.positionals.get(n).copied()
+    }
+
+    /// Returns a slice of all indexed positionals.
+    #[inline]
+    pub fn positionals(&self) -> &[&'static str] {
+        &self.positionals
+    }
+
+    /// Returns `true` if an option with `name` was present.
+    // TOFIX: dont do V
+    /// Note: this treats options with attached values as flags.
+    #[inline]
+    pub fn flag(&self, name: &'static str) -> bool {
+        // what was i on when i wrote the original??
+        self.assert_known(name);
+        self.option_index.contains_key(name)
+    }
+
+    /// Returns an iterator over values for `name` if any.
+    ///
+    /// # Errors
+    ///
+    /// - <code>Err([Error::NotFound])</code> if no positional has the given name.
+    /// - <code>Err([Error::NoValue])</code> if there is no value at the positional index correlated
+    ///   with the given name.
+    #[inline]
+    pub fn option(&self, name: &'static str) -> Result<OptValues, Error> {
+        self.option_index.get(name).map_or(Err(Error::NotFound), |arg| {
+            let val = tri!(opt_err:arg.val(), Error::NoValue);
+            Ok(OptValues {
+                cur: val.cast::<*const u8>(),
+                end: unsafe { val.cast::<*const u8>().add((&*val).len()) },
+                offset: arg.val_offset()
+            })
+        })
+    }
+
+    /// Returns a single value identified as `name`. If several are present, this will return the
+    /// first.
+    ///
+    /// This method is functionally the same as calling `.first()` on the result of
+    /// [`Parser::option`].
+    ///
+    /// # Errors
+    ///
+    /// - <code>Err([Error::NotFound])</code> if no positional has the given name.
+    /// - <code>Err([Error::NoValue])</code> if there is no value at the positional index correlated
+    ///   with the given name.
+    pub fn value(&self, name: &'static str) -> Result<&'static str, Error> {
+        self.option(name).and_then(|mut s| s.next().ok_or(Error::NoValue))
+    }
+
     // helpers
 
     #[allow(clippy::inline_always)]
@@ -460,20 +555,15 @@ impl IndexingParser {
         remaining: usize,
         i: &mut usize,
         next_peek: Option<&str>
-    ) {
+    ) -> Result<(), Error> {
         let eq_form = s.find('=');
+
+        let mut found = false;
         for rule in rules {
             match rule.long() {
                 Some(rule_s) if rule_s == eq_form.map_or_else(|| &s[2..], |eq| &s[2..eq]) => {
                     let ((val, enough_vals), val_offset) = eq_form.map_or_else(
-                        || {
-                            (
-                                IndexingParser::parse_vals(
-                                    raw, rules, rule, remaining, i, next_peek
-                                ),
-                                0
-                            )
-                        },
+                        || (Parser::parse_vals(raw, rules, rule, remaining, i, next_peek), 0),
                         // i + 1 works here because = is a single-byte character
                         |i| ((ptr::slice_from_raw_parts(raw, 1), rule.val_count() == 1), i + 1)
                     );
@@ -485,10 +575,17 @@ impl IndexingParser {
                         }
                     }
                     self.option_index.insert(rule.name(), Argument::new_maybe_opt(val, val_offset));
+                    found = true;
+                    break;
                 }
                 _ => {}
             }
         }
+
+        if !found && !self.allow_unknown {
+            return Err(Error::UnknownOption(s));
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -503,13 +600,14 @@ impl IndexingParser {
         i: &mut usize,
         next_peek: Option<&str>,
         allow_multiple_vals: bool
-    ) {
+    ) -> Result<(), Error> {
         // cut off '-'
         let cut = &s[1..];
 
         'chars: for (c_i, c) in s.char_indices().skip(1) {
             // TODO: more efficient rule matching than a for loop (both in here and in push_long)
             //  already tried a HashMap but it was slower (25x slower). might have done smth wrong
+            let mut found = false;
             for rule in rules {
                 match rule.short() {
                     Some(rule_c) if rule_c == c => {
@@ -530,9 +628,7 @@ impl IndexingParser {
                                 // parse_vals will handle the case where it has no value, slightly
                                 // faster than handling it here despite slight redundancy.
                                 _ => (
-                                    IndexingParser::parse_vals(
-                                        raw, rules, rule, remaining, i, next_peek
-                                    ),
+                                    Parser::parse_vals(raw, rules, rule, remaining, i, next_peek),
                                     0,
                                     false
                                 )
@@ -546,15 +642,22 @@ impl IndexingParser {
                         }
                         self.option_index
                             .insert(rule.name(), Argument::new_maybe_opt(val, val_offset));
+                        found = true;
                         if consumed_remaining_arg {
                             // the rest of the arg was this option's value, not more shorts.
                             break 'chars;
                         }
+                        break;
                     }
                     _ => {}
                 }
             }
+
+            if !found && !self.allow_unknown {
+                return Err(Error::UnknownOption(s));
+            }
         }
+        Ok(())
     }
 
     // whether `s` is an option (or the end-of-options marker) rather than something that can be
@@ -601,11 +704,11 @@ impl IndexingParser {
         let mut taken = 0;
         while taken < max {
             let special = if taken == 0 {
-                next_peek.map_or(false, |s| IndexingParser::is_special(rules, s))
+                next_peek.map_or(false, |s| Parser::is_special(rules, s))
             } else {
                 // SAFETY: taken < max <= remaining, so this is in bounds.
                 try_to_str(unsafe { raw.add(taken + 1).read() })
-                    .map_or(false, |s| IndexingParser::is_special(rules, s))
+                    .map_or(false, |s| Parser::is_special(rules, s))
             };
             if special {
                 break;
@@ -621,6 +724,18 @@ impl IndexingParser {
         (unsafe { ptr::slice_from_raw_parts(raw.add(1), taken) }, taken == n)
     }
 
+    #[cfg(debug_assertions)]
+    #[inline]
+    fn assert_known(&self, name: &str) {
+        if !self.known.contains(&name) {
+            panic!("snailx: no rule is named `{}` (rules: {:?})", name, self.known);
+        }
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[inline(always)]
+    fn assert_known(&self, _name: &str) {}
+
     // TODO: make below better in general.
 
     fn write_vals(f: &mut Formatter<'_>, vals: *const [*const u8], val_offset: usize) -> FmtRes {
@@ -632,14 +747,14 @@ impl IndexingParser {
             }
             match try_to_str(unsafe { p.add(val_offset) }) {
                 Some(s) => write!(f, "{:?}", s)?,
-                None => write!(f, "{:p}", p)?
+                None => write!(f, "{:p}(invalid)", p)?
             }
         }
         write!(f, "]")
     }
 
     fn debug_alt(&self, f: &mut Formatter<'_>) -> FmtRes {
-        writeln!(f, "IndexingParser(")?;
+        writeln!(f, "Parser(")?;
 
         if !self.prog.is_empty() {
             writeln!(f, "    Program executable: {}", self.prog)?;
@@ -650,7 +765,7 @@ impl IndexingParser {
         for (id, arg) in &self.option_index {
             if let Some(val) = arg.val() {
                 write!(f, "    ?Option?: \"{}\": ", id)?;
-                IndexingParser::write_vals(f, val, arg.val_offset())?;
+                Parser::write_vals(f, val, arg.val_offset())?;
                 writeln!(f)?;
             } else {
                 writeln!(f, "    ?Flag?: \"{}\"", id)?;
@@ -670,7 +785,7 @@ impl IndexingParser {
             Ok(())
         }
 
-        write!(f, "IndexingParser(")?;
+        write!(f, "Parser(")?;
         let mut first = true;
 
         if !self.prog.is_empty() {
@@ -686,7 +801,7 @@ impl IndexingParser {
 
             if let Some(val) = arg.val() {
                 write!(f, "{}=", id)?;
-                IndexingParser::write_vals(f, val, arg.val_offset())?;
+                Parser::write_vals(f, val, arg.val_offset())?;
             } else {
                 write!(f, "?flag?=\"{}\"", id)?;
             }
@@ -696,65 +811,10 @@ impl IndexingParser {
     }
 }
 
-impl Parser for IndexingParser {
-    /// Returns program name if detected by `is_first_prog` during `parse`.
-    /// Otherwise `None`.
-    #[inline]
-    fn prog_name(&self) -> Option<&'static str> {
-        if self.prog.is_empty() { None } else { Some(self.prog) }
-    }
-
-    /// Returns the number of positional arguments parsed.
-    #[inline]
-    fn positional_count(&self) -> usize {
-        self.positionals.len()
-    }
-
-    /// Returns the `n`th positional argument, or `None` if it does not exist.
-    #[inline]
-    fn positional(&self, n: usize) -> Option<&'static str> {
-        self.positionals.get(n).copied()
-    }
-
-    /// Returns a slice of all indexed positionals.
-    #[inline]
-    fn positionals(&self) -> &[&'static str] {
-        &self.positionals
-    }
-
-    /// Returns `true` if an option with `name` was present.
-    ///
-    /// Note: this treats options with attached values as flags.
-    #[inline]
-    fn flag(&self, name: &'static str) -> bool {
-        // what was i on when i wrote the original??
-        self.option_index.contains_key(name)
-    }
-
-    /// Returns an iterator over values for `name` if any.
-    ///
-    /// # Errors
-    ///
-    /// - <code>Err([Error::NotFound])</code> if no positional has the given name.
-    /// - <code>Err([Error::NoValue])</code> if there is no value at the positional index correlated
-    ///   with the given name.
-    #[inline]
-    fn option(&self, name: &'static str) -> Result<OptValues, Error> {
-        self.option_index.get(name).map_or(Err(Error::NotFound), |arg| {
-            let val = tri!(opt_err:arg.val(), Error::NoValue);
-            Ok(OptValues {
-                cur: val.cast::<*const u8>(),
-                end: unsafe { val.cast::<*const u8>().add((&*val).len()) },
-                offset: arg.val_offset()
-            })
-        })
-    }
-}
-
-impl Debug for IndexingParser {
+impl Debug for Parser {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtRes {
         if self.option_index.is_empty() && self.positionals.is_empty() && self.prog.is_empty() {
-            return write!(f, "IndexingParser(unparsed)");
+            return write!(f, "Parser(unparsed)");
         }
 
         if f.alternate() {
@@ -772,6 +832,8 @@ impl Debug for IndexingParser {
 /// - `short`: optional short form (for example `v`).
 /// - `val_count`: number of following values. Zero means this is a flag.
 /// - `required`: whether the option is required.
+/// - `description`: a description of the option, used in the generation of a usage message.
+#[derive(Debug)]
 pub struct OptRule {
     name: &'static str,
     // if non-zero, the option accepts up to val_count following arguments
@@ -781,15 +843,25 @@ pub struct OptRule {
     // (_, 0) == None
     long: (*const u8, usize),
     // 0 == None
-    short: char /* why? users have no need for a null pointer, 0-sized long, or null short, and
-                 *  making them Options adds 2 bytes */
+    short: char, /* why? users have no need for a null pointer, 0-sized long, or null short, and
+                  *  making them Options adds 2 bytes */
+    // TODO: string may be better, consider whether to make the other things options or this one
+    // not TODO: actually use this
+    description: Option<&'static str>
 }
 
 impl OptRule {
     /// Creates an `OptRule` with `name`. No short or long identifier is set.
     #[must_use]
     pub const fn new(name: &'static str) -> OptRule {
-        OptRule { name, long: (null(), 0), short: '\0', val_count: 0, required: false }
+        OptRule {
+            name,
+            long: (null(), 0),
+            short: '\0',
+            val_count: 0,
+            required: false,
+            description: None
+        }
     }
 
     /// Creates an `OptRule` whose long identifier equals `name`.
@@ -800,7 +872,8 @@ impl OptRule {
             long: (name.as_ptr(), name.len()),
             short: '\0',
             val_count: 0,
-            required: false
+            required: false,
+            description: None
         }
     }
 
@@ -811,7 +884,7 @@ impl OptRule {
         OptRule {
             name,
             long: (name.as_ptr(), name.len()),
-            // unsafe as this assumes first char is ascii, lazy impl which will be done better later
+            // i hate this a lot
             short: {
                 const CONT_MASK: u8 = 0b0011_1111;
 
@@ -860,7 +933,8 @@ impl OptRule {
                 }
             },
             val_count: 0,
-            required: false
+            required: false,
+            description: None
         }
     }
 
@@ -889,6 +963,13 @@ impl OptRule {
     #[must_use]
     pub const fn set_required(mut self, required: bool) -> OptRule {
         self.required = required;
+        self
+    }
+
+    /// Sets the option's description.
+    #[must_use]
+    pub const fn set_description(mut self, description: &'static str) -> OptRule {
+        self.description = Some(description);
         self
     }
 
@@ -927,6 +1008,12 @@ impl OptRule {
     #[must_use]
     pub const fn required(&self) -> bool {
         self.required
+    }
+
+    /// Gets the descripion of this option.
+    #[must_use]
+    pub const fn description(&self) -> Option<&'static str> {
+        self.description
     }
 }
 

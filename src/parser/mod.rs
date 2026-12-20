@@ -1,77 +1,25 @@
 #[cfg(feature = "alloc")] extern crate alloc;
+
 #[cfg(feature = "alloc")] use alloc::vec::Vec;
 
-use crate::{CStr, helpers::try_to_str, iter::len};
-import! {
-    {
-        iter::{Iterator, ExactSizeIterator},
-        option::Option::{Some, None, self},
-        result::Result,
-        str::Utf8Error,
+use {
+    crate::{CStr, helpers::try_to_str, iter::len},
+    core::{
+        fmt::{Display, Formatter, Result as FmtResult},
+        iter::{ExactSizeIterator, Iterator},
+        option::Option::{self, None, Some},
+        str::Utf8Error
     }
-}
+};
 
 #[cfg(feature = "indexing_parser")]
 /// A parser which indexes arguments, but requires allocation, and all related datatypes.
 pub mod indexing;
-#[cfg(feature = "non_indexing_parser")]
-/// A parser which doesn't index arguments or allocate, but requires redundant work, and all related
-/// datatypes.
-pub mod non_indexing;
 
 // indicator of the start of a short, two for a long argument
 #[cfg(feature = "indexing_parser")]
 const INDICATOR: char = '-';
 const EMPTY_STR: &str = "";
-
-/// A trait for argument parsers. Particularly, for accessing parsed arguments.
-pub trait Parser {
-    /// Returns program name if detected by `is_first_prog` during `parse`.
-    /// Otherwise `None`.
-    #[must_use]
-    fn prog_name(&self) -> Option<&'static str>;
-
-    /// Returns the number of positional arguments parsed.
-    #[must_use]
-    fn positional_count(&self) -> usize;
-
-    /// Returns the `n`th positional argument, or `None` if it does not exist.
-    #[must_use]
-    fn positional(&self, n: usize) -> Option<&'static str>;
-
-    /// Returns a slice of all indexed positionals.
-    #[must_use]
-    fn positionals(&self) -> &[&'static str];
-
-    /// Returns `true` if an option with `name` was present.
-    ///
-    /// Note: this treats options with attached values as flags.
-    fn flag(&self, name: &'static str) -> bool;
-
-    /// Returns an iterator over values for `name` if any.
-    ///
-    /// # Errors
-    ///
-    /// - <code>Err([Error::NotFound])</code> if no positional has the given name.
-    /// - <code>Err([Error::NoValue])</code> if there is no value at the positional index correlated
-    ///   with the given name.
-    fn option(&self, name: &'static str) -> Result<OptValues, Error>;
-
-    /// Returns a single value identified as `name`. If several are present, this will return the
-    /// first.
-    ///
-    /// This method is functionally the same as calling `.first()` on the result of
-    /// [`Parser::option`].
-    ///
-    /// # Errors
-    ///
-    /// - <code>Err([Error::NotFound])</code> if no positional has the given name.
-    /// - <code>Err([Error::NoValue])</code> if there is no value at the positional index correlated
-    ///   with the given name.
-    fn value(&self, name: &'static str) -> Result<&'static str, Error> {
-        self.option(name).and_then(|mut s| s.next().ok_or(Error::NoValue))
-    }
-}
 
 #[derive(Debug, PartialEq, Eq)]
 /// An error which can occur while parsing arguments.
@@ -88,7 +36,47 @@ pub enum Error {
     NoValue,
     /// If attempting to access an option, it was not specified. If attempting to access a named
     /// positional, the name was not found.
-    NotFound
+    NotFound,
+    /// An option was given that no rule describes. Contains the whole argument as it was written
+    /// (`--vrbose`, `--foo=bar`, or, for a bundle of shorts like `-vx`, the whole bundle).
+    /// Can be turned off with `ParserBuilder::set_allow_unknown`.
+    UnknownOption(&'static str)
+}
+
+impl Display for Error {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        match self {
+            Error::InvalidStr(n, e) => {
+                write!(f, "argument {n} contains invalid utf8: {e}")
+            }
+            Error::WrongPositionalCount(n) => {
+                write!(f, "incorrect positional count: {n}")
+            }
+            #[cfg(feature = "alloc")]
+            Error::MissingRequired(o) => {
+                write!(f, "missing required options: {}", o.join(", "))
+            }
+            Error::NoValue => {
+                write!(f, "requested option or positional has no value")
+            }
+            Error::NotFound => {
+                write!(f, "requested option or positional not found")
+            }
+            Error::UnknownOption(o) => {
+                write!(f, "option {o} is not valid")
+            }
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Error::InvalidStr(_, e) => Some(e),
+            _ => None
+        }
+    }
 }
 
 /// An iterator over the values of an option.

@@ -1,19 +1,15 @@
 #![allow(clippy::while_let_on_iterator, unused_qualifications)]
 
-import! {
-    {
-        iter::{Iterator, FusedIterator},
+#[cfg(feature = "rev_iter")] use core::iter::DoubleEndedIterator;
+
+use {
+    crate::{Args, direct, helpers, iter::len},
+    core::{
+        iter::{FusedIterator, Iterator},
         ops::{Fn, FnMut},
         option::Option::{self, None, Some}
     }
-}
-
-#[cfg(feature = "rev_iter")]
-import! {
-    iter::DoubleEndedIterator
-}
-
-use crate::{Args, direct, helpers, iter::len};
+};
 // TODO: may be better to not implement certain things manually and just delegate to fold
 
 macro_rules! fallible_q {

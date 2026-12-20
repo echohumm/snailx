@@ -90,7 +90,6 @@ fn main() {
 - `alloc` - Allows the use of the `alloc` crate
 - `infallible_map` - Enables infallible maps in `MappedArgs` with a boolean flag
 - `rev_iter` - Enables `DoubleEndedIterator` for the iterators
-- `non_indexing_parser` - Unfinished, see above
 
 ## Performance and benchmarks
 
@@ -207,11 +206,11 @@ lookups by name.
 ```rust
 use snailx::parser::{
     Parser,
-    indexing::{IndexingParserBuilder, OptRule}
+    indexing::{ParserBuilder, OptRule}
 };
 
 fn main() {
-    let parser = IndexingParserBuilder::new()
+    let parser = ParserBuilder::new()
         // treat argv[0] as the program name
         .set_first_prog_check(|_| true)
         // `-v` / `--verbose`, a flag
@@ -254,7 +253,6 @@ Rules of thumb:
 - Names given to `push_positional_name` must have an index inside the positional range; others are ignored (with a
   message on stderr in debug builds).
 - Options which no rule matches are ignored.
-- `non_indexing_parser` is an unfinished, allocation-free variant and does not parse anything yet.
 
 [//]: # (## Contributing)
 

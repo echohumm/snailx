@@ -12,7 +12,7 @@
 #[must_use = "this operation performs an atomic load, which is relatively expensive"]
 #[allow(clippy::inline_always)]
 #[inline(always)]
-#[cfg_attr(not(feature = "__bench"), cold)]
+#[cold]
 pub fn argc_argv() -> (u32, *const *const u8) {
     imp::argc_argv()
 }
@@ -42,7 +42,7 @@ pub fn argc_argv() -> (u32, *const *const u8) {
 /// ```
 #[allow(clippy::inline_always)]
 #[inline(always)]
-#[cfg_attr(not(feature = "__bench"), cold)]
+#[cold]
 #[allow(clippy::must_use_candidate)]
 pub unsafe fn set_argc_argv(argc: u32, argv: *const *const u8) -> (u32, *const *const u8) {
     imp::set_argc_argv(argc, argv)
@@ -77,12 +77,7 @@ pub unsafe fn set_argc_argv(argc: u32, argv: *const *const u8) -> (u32, *const *
 pub(crate) mod imp {
     extern crate core;
     use crate::ffi::{c_int, c_uint};
-    import! {
-        {
-            ptr,
-            sync::atomic::{AtomicU32, AtomicPtr, Ordering},
-        }
-    }
+    use core::{ptr, sync::atomic::{AtomicU32, AtomicPtr, Ordering}};
 
     static ARGC: AtomicU32 = AtomicU32::new(0);
     static ARGV: AtomicPtr<*const u8> = AtomicPtr::new(ptr::null_mut());
@@ -101,14 +96,14 @@ pub(crate) mod imp {
 
     #[allow(clippy::inline_always)]
     #[inline(always)]
-    #[cfg_attr(not(feature = "__bench"), cold)]
+    #[cold]
     pub fn argc_argv() -> (u32, *const *const u8) {
         let argv = ARGV.load(Ordering::Relaxed);
 
         (if argv.is_null() { 0 } else { ARGC.load(Ordering::Relaxed) }, argv.cast())
     }
 
-    #[cfg_attr(not(feature = "__bench"), cold)]
+    #[cold]
     pub unsafe fn set_argc_argv(argc: u32, argv: *const *const u8) -> (u32, *const *const u8) {
         let old_argv = ARGV.swap(argv as *mut _, Ordering::Relaxed) as *const *const u8;
         let old_argc = ARGC.swap(argc as c_uint, Ordering::Relaxed);
@@ -129,13 +124,13 @@ pub(crate) mod imp {
 
     #[allow(clippy::inline_always)]
     #[inline(always)]
-    #[cfg_attr(not(feature = "__bench"), cold)]
+    #[cold]
     pub fn argc_argv() -> (u32, *const *const u8) {
         // SAFETY: both calls returns a non-null pointer to valid data
         unsafe { (_NSGetArgc().read() as u32, _NSGetArgv().read().cast()) }
     }
 
-    #[cfg_attr(not(feature = "__bench"), cold)]
+    #[cold]
     pub unsafe fn set_argc_argv(argc: u32, argv: *const *const u8) -> (u32, *const *const u8) {
         let old_argv = _NSGetArgv();
         let old_argc = _NSGetArgc();
@@ -151,7 +146,7 @@ pub(crate) mod imp {
 #[cfg(windows)]
 pub(crate) mod imp {
     #[inline(always)]
-    #[cfg_attr(not(feature = "__bench"), cold)]
+    #[cold]
     pub fn argc_argv() -> (u32, *const *const u8) {
         compile_error!(
             "windows is not yet supported. when or if it is, it will not be zero-allocation like \
@@ -160,7 +155,7 @@ pub(crate) mod imp {
         (0, ptr::null_mut())
     }
 
-    #[cfg_attr(not(feature = "__bench"), cold)]
+    #[cold]
     pub unsafe fn set_argc_argv(argc: u32, argv: *const *const u8) -> (u32, *const *const u8) {
         (0, ptr::null_mut())
     }
