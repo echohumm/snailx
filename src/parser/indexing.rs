@@ -288,9 +288,9 @@ impl Parser {
     }
 
     /// Parses program arguments using the provided rules.
-    // ///
-    // /// Prefer using [`ParserBuilder`] as it greatly simplifies this and provides
-    // /// defaults.
+    ///
+    /// Prefer using [`ParserBuilder`] as it greatly simplifies this and provides
+    /// defaults.
     ///
     /// - `rules`: slice of `OptRule`s that describes recognized options.
     /// - `positional_range`: range of valid positional counts.
