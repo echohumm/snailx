@@ -16,28 +16,22 @@ build = "build.rs"
 include = ["/src/", "/build.rs", "/Cargo.toml", "/LICENSE-GPL", "LICENSE-MIT", "README.md"]
 
 [package.metadata.docs.rs]
-features = ["std", "to_core_cstr", "indexing_parser", "infallible_map", "rev_iter"]
+features = ["std", "to_core_cstr", "parser", "infallible_map", "rev_iter"]
 
 [features]
 # dev features, irrelevant to users
 ## causes tests to cause ub with a theoretically impossible case
 __test_cause_ub = []
 
-## enables main.rs to be built below 1.66.0
-__testing_bl_166 = []
-
 __test = []
 
-default = ["indexing_parser", "infallible_map"]
+default = ["infallible_map", "rev_iter"]
 
 # actual features
 ## enables osstr functions and snailx::CStr::to_stdlib
 std = []
 ## removes #[cold] attrs on functions (primarily used for benchmarking, but users may use as well)
 no_cold = []
-## removes utf-8 validity checks when converting &[u8]s to &strs.
-## should usually not be used if using args_str, unless you trust your users not to enter dumb stuff
-assume_valid_str = []
 ## switches snailx::CStr::to_stdlib from returning std::ffi::CStr to returning core::ffi::CStr.
 ## requires rust ver >= 1.64
 to_core_cstr = []
@@ -47,7 +41,7 @@ infallible_map = []
 rev_iter = []
 ## allows the use of the rust alloc crate
 alloc = []
-indexing_parser = ["alloc", "std"]
+parser = ["alloc", "std"]
 
 full = ["std", "infallible_map", "rev_iter"]
 
@@ -59,4 +53,4 @@ required-features = ["__test", "std"]
 [[test]]
 name = "parser_tests"
 path = "extra/parser_tests.rs"
-required-features = ["indexing_parser"]
+required-features = ["parser"]

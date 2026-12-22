@@ -8,7 +8,7 @@
 //! - [`direct::argc_argv`] returns the raw `(argc, argv)`
 //! - [`MappedArgs::new`] lets you map each `*const u8` argument pointer into a custom type; `None`
 //!   values are skipped
-//! - [`MappedArgs::osstr`] (with the `std` feature) yields `&'static std::ffi::OsStr`
+//! - [`MappedArgs::os`] (with the `std` feature) yields `&'static std::ffi::OsStr`
 //!
 //! `no_std` by default; enable the `std` feature for `OsStr` support.
 //! Targets Unix-like systems and macOS.
@@ -25,6 +25,8 @@
 
 #[cfg(not(any(unix, target_vendor = "apple")))]
 compile_error!("snailx only supports Unix and macOS");
+
+// TODO: remove prelude imports since i removed no_implicit_prelude
 
 macro_rules! assume {
     // completely unreachable branches
@@ -89,7 +91,7 @@ mod ffi;
 
 mod iter;
 
-#[cfg(feature = "indexing_parser")]
+#[cfg(feature = "parser")]
 /// Everything related to argument parsing.
 pub mod parser;
 
@@ -107,13 +109,7 @@ pub mod test_helpers {
 }
 
 mod helpers {
-    use {
-        crate::ffi::strlen,
-        core::{
-            option::Option::{self, Some},
-            slice
-        }
-    };
+    use {crate::ffi::strlen, core::slice};
 
     #[inline]
     #[allow(
@@ -131,21 +127,13 @@ mod helpers {
             let bytes = slice::from_raw_parts(p, len + 1);
             assume!(
                 !bytes.is_empty() && bytes[len] == 0,
-                "`try_to_str`: CStr does not end with null byte"
+                "`try_to_str`: CStr is empty or does not end with null byte"
             );
 
             let str_bytes = slice::from_raw_parts(p, len);
 
-            #[cfg(not(feature = "assume_valid_str"))]
-            {
-                // TODO: not discard this err
-                core::str::from_utf8(str_bytes).ok()
-            }
-
-            #[cfg(feature = "assume_valid_str")]
-            {
-                Ok(core::str::from_utf8_unchecked(str_bytes))
-            }
+            // TODO: not discard this err
+            core::str::from_utf8(str_bytes).ok()
         }
     }
 
@@ -162,7 +150,6 @@ mod helpers {
         unsafe {
             assume!(!p.is_null());
             let len = strlen(p.cast());
-            assume!(!len == 0);
             Some(&*(core::ptr::slice_from_raw_parts(p, len) as *const ::std::ffi::OsStr))
         }
     }
@@ -183,7 +170,6 @@ mod helpers {
     #[inline(always)]
     #[cfg_attr(not(feature = "no_cold"), cold)]
     pub fn back(argv: *const *const u8, argc: u32) -> *const *const u8 {
-        assume!(!argv.is_null(), "`back`: argv is null");
         // SAFETY: argv points to a valid slice of argc count pointers, this is one past the last
         // but always decremented before deref
         unsafe { argv.add(argc as usize) }

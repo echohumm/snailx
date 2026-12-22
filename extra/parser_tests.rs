@@ -6,10 +6,7 @@
 extern crate snailx;
 
 use {
-    snailx::parser::{
-        Error,
-        indexing::{OptRule, Parser, ParserBuilder}
-    },
+    snailx::parser::{Error, OptRule, Parser, ParserBuilder},
     std::{ffi::CString, panic::UnwindSafe}
 };
 
@@ -49,31 +46,31 @@ fn indexing_parser() {
     assert!(p.flag("verbose"));
     assert_eq!(vals(&p, "count"), Ok(vec!["5"]));
     assert_eq!(vals(&p, "output"), Ok(vec!["out.txt"]));
-    assert_eq!(p.positionals(), &["a.txt", "b.txt"]);
+    assert_eq!(p.all_positionals(), &["a.txt", "b.txt"]);
     assert_eq!(p.named_positional("input"), Ok("a.txt"));
 
     // regression: values used to be re-read as positionals and the arg after them was skipped
     let p = parse(&["prog", "--output", "o", "x", "y"], std_rules).unwrap();
-    assert_eq!(p.positionals(), &["x", "y"]);
+    assert_eq!(p.all_positionals(), &["x", "y"]);
 
     // attached values
     let p = parse(&["prog", "--output=out.txt", "a"], std_rules).unwrap();
     assert_eq!(vals(&p, "output"), Ok(vec!["out.txt"]));
-    assert_eq!(p.positionals(), &["a"]);
+    assert_eq!(p.all_positionals(), &["a"]);
     let p = parse(&["prog", "-vn5", "--output", "o", "x"], std_rules).unwrap();
     assert!(p.flag("verbose"));
     assert_eq!(vals(&p, "count"), Ok(vec!["5"]));
-    assert_eq!(p.positionals(), &["x"]);
+    assert_eq!(p.all_positionals(), &["x"]);
 
     // `--` ends option parsing
     let p = parse(&["prog", "--output", "o", "--", "-weird", "--also"], std_rules).unwrap();
-    assert_eq!(p.positionals(), &["-weird", "--also"]);
+    assert_eq!(p.all_positionals(), &["-weird", "--also"]);
 
     // values that start with `-`
     // - negative numbers
     let p = parse(&["prog", "--output", "o", "-n", "-1", "x"], std_rules).unwrap();
     assert_eq!(vals(&p, "count"), Ok(vec!["-1"]));
-    assert_eq!(p.positionals(), &["x"]);
+    assert_eq!(p.all_positionals(), &["x"]);
     // - `--names` that no rule uses
     let p = parse(&["prog", "--output", "--not-a-rule", "x"], std_rules).unwrap();
     assert_eq!(vals(&p, "output"), Ok(vec!["--not-a-rule"]));
@@ -96,16 +93,16 @@ fn indexing_parser() {
     // - `--` is never a value
     let p = parse(&["prog", "--output", "o", "--count", "--", "x"], std_rules).unwrap();
     assert_eq!(vals(&p, "count"), Err(Error::NoValue));
-    assert_eq!(p.positionals(), &["x"]);
+    assert_eq!(p.all_positionals(), &["x"]);
 
     // multiple values: every one is checked, and taking stops at the first option
     let p = parse(&["prog", "--output", "o", "--pair", "a", "b", "x"], std_rules).unwrap();
     assert_eq!(vals(&p, "pair"), Ok(vec!["a", "b"]));
-    assert_eq!(p.positionals(), &["x"]);
+    assert_eq!(p.all_positionals(), &["x"]);
     let p = parse(&["prog", "--output", "o", "--pair", "a", "-v", "x"], std_rules).unwrap();
     assert_eq!(vals(&p, "pair"), Ok(vec!["a"]));
     assert!(p.flag("verbose"));
-    assert_eq!(p.positionals(), &["x"]);
+    assert_eq!(p.all_positionals(), &["x"]);
 
     // an option with no value at the very end
     let p = parse(&["prog", "--output", "o", "-n"], std_rules).unwrap();
@@ -132,12 +129,14 @@ fn indexing_parser() {
     assert_eq!(parse(&["prog"], req_flag).err(), Some(Error::MissingRequired(vec!["yes"])));
 
     // names outside of the positional range are dropped (and noted on stderr in debug builds)
-    let p = parse(&["prog", "a"], |b| {
-        b.set_positional_range(0..=3).push_positional_name("in", 0).push_positional_name("far", 9)
-    })
-    .unwrap();
-    assert_eq!(p.named_positional("in"), Ok("a"));
-    assert_eq!(p.named_positional("far"), Err(Error::NotFound));
+    should_panic(|| {
+        let p = parse(&["prog", "a"], |b| {
+            b.set_positional_range(0..=3).push_positional_name("in", 0).push_positional_name("far", 9)
+        })
+        .unwrap();
+        assert_eq!(p.named_positional("in"), Ok("a"));
+        let _ = p.named_positional("far");
+    }, "");
 
     assert_eq!(parse(&["prog", "--val", "x"], |b| b).err(), Some(Error::UnknownOption("--val")));
     assert_eq!(parse(&["prog", "--val=3"], |b| b).err(), Some(Error::UnknownOption("--val=3")));

@@ -12,34 +12,34 @@ use {
     }
 };
 
-#[cfg(feature = "indexing_parser")]
-/// A parser which indexes arguments, but requires allocation, and all related datatypes.
-pub mod indexing;
+// TODO: less bad
+mod inner;
+
+pub use self::inner::{OptRule, Parser, ParserBuilder};
 
 // indicator of the start of a short, two for a long argument
-#[cfg(feature = "indexing_parser")]
 const INDICATOR: char = '-';
 const EMPTY_STR: &str = "";
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 /// An error which can occur while parsing arguments.
 pub enum Error {
     /// An argument contained invalid UTF-8.
     InvalidStr(usize, Utf8Error),
     /// Parsing was successful, but by the end there were too few or too many positionals.
     WrongPositionalCount(usize),
-    #[cfg(feature = "alloc")]
     /// The contained required options were missing.
     MissingRequired(Vec<&'static str>),
     /// If attempting to access an option, it has no values; it was used as a flag. If attempting to
     /// access a named positional, there was no value at the correlated index.
     NoValue,
-    /// If attempting to access an option, it was not specified. If attempting to access a named
-    /// positional, the name was not found.
+    /// The requested option was not specified.
+    ///
+    /// This should be handled
     NotFound,
     /// An option was given that no rule describes. Contains the whole argument as it was written
     /// (`--vrbose`, `--foo=bar`, or, for a bundle of shorts like `-vx`, the whole bundle).
-    /// Can be turned off with `ParserBuilder::set_allow_unknown`.
+    /// Can be turned off with [`ParserBuilder::set_allow_unknown`].
     UnknownOption(&'static str)
 }
 
@@ -47,23 +47,27 @@ impl Display for Error {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Error::InvalidStr(n, e) => {
-                write!(f, "argument {n} contains invalid utf8: {e}")
+                write!(f, "argument {} contains invalid utf8: {}", n, e)
             }
             Error::WrongPositionalCount(n) => {
-                write!(f, "incorrect positional count: {n}")
+                write!(f, "incorrect positional count: {}", n)
             }
             #[cfg(feature = "alloc")]
             Error::MissingRequired(o) => {
                 write!(f, "missing required options: {}", o.join(", "))
             }
             Error::NoValue => {
-                write!(f, "requested option or positional has no value")
+                write!(f, "option or positional has no value")
             }
             Error::NotFound => {
-                write!(f, "requested option or positional not found")
+                write!(
+                    f,
+                    "DEBUG: you probably didn't mean to print this. NotFound should be handled,
+                 or the option should be marked as required."
+                )
             }
             Error::UnknownOption(o) => {
-                write!(f, "option {o} is not valid")
+                write!(f, "option {} is not valid", o)
             }
         }
     }
@@ -71,7 +75,7 @@ impl Display for Error {
 
 #[cfg(feature = "std")]
 impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::InvalidStr(_, e) => Some(e),
             _ => None

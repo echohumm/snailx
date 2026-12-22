@@ -1,9 +1,7 @@
 # snailx
 
-This README was last updated for release 0.8.4 on 2025-11-08. It is a work in progress and may be out of date, and *is*
-missing the majority of documentation for the parser and related types, functions, and features.
-
-[//]: # (TODO: parser docs and stuff)
+This README is a work in progress and may be out of date. The API documentation on docs.rs (or `cargo doc`) is the
+authoritative reference; the argument parser is described in [Argument parsing](#argument-parsing) below.
 
 ## General information
 
@@ -37,7 +35,7 @@ fn main() {
     // Iterate over arguments, skipping the first one.
     // Because `snailx` uses its own, minimal and intermediary `CStr` type, it must be converted to a `std::ffi::CStr` 
     // before usage. This behavior is planned to be improved in the future.
-    let args = Args::new().skip(1).filter_map(|arg| arg.to_stdlib().to_str().ok());
+    let mut args = Args::new().skip(1).filter_map(|arg| arg.to_stdlib().to_str().ok());
     match args.next() {
         Some("run") => println!("Running"),
         Some("build") => println!("Building"),
@@ -60,7 +58,8 @@ fn main() {
       but you should benchmark yourself. In certain cases, `snailx` is up to 6x faster than stdlib, but much slower in
       others.
 
-[//]: # (TODO: info on parser)
+- Optional argument parser (`indexing_parser` feature) that parses `argv` once and gives fast lookups by name. See
+  [Argument parsing](#argument-parsing).
 
 ## API
 
@@ -72,9 +71,16 @@ fn main() {
 - `MappedArgs::utf8() -> MappedArgs<&'static str, fn(*const u8) -> Option<&'static str>` - Iterator over the program
   arguments as `&'static str`
 - `MappedArgs::new<T, F: Fn(*const u8) -> Option<T>>(map: F)` - Iterator over the program arguments as `T`
+- `MappedArgs::stdlib_cstr() -> MappedArgs<&'static StdCStr, fn(*const u8) -> Option<&'static StdCStr>>` - Iterator
+  over the program arguments as `&'static StdCStr` (requires `std` or `to_core_cstr`)
+- `MappedArgs::new_infallible<T, F: Fn(*const u8) -> Option<T>>(map: F)` - Like `MappedArgs::new`, but promises that
+  `map` never returns `None`, so `size_hint` is exact (`unsafe`, requires `infallible_map`)
 - `direct::argc_argv() -> (u32, *const *const u8)` - Raw access to `(argc, argv)`
+- `direct::set_argc_argv(argc: u32, argv: *const *const u8) -> (u32, *const *const u8)` - Overrides the `(argc, argv)`
+  that `snailx` uses, returning the previous values (`unsafe`; mostly useful for tests)
 
-[//]: # (TODO: new functions)
+`Args` and `MappedArgs` also have conversion methods (`Args::map_utf8`, `Args::map_os`, `MappedArgs::unmap`, ...) to
+switch an existing iterator to another item type.
 
 ### Feature flags
 
@@ -86,7 +92,7 @@ fn main() {
   checks, but can cause UB if the program arguments are invalid UTF-8. Not recommended unless you can guarantee the
   returned `&'static str`s will be used safely or invalid UTF-8 will never be used.
 
-- `indexing_parser` - Enables `snailx::parser::indexing` (implies `alloc` and `std`)
+- `indexing_parser` - Enables `snailx::parser` and `snailx::parser::indexing` (implies `alloc` and `std`)
 - `alloc` - Allows the use of the `alloc` crate
 - `infallible_map` - Enables infallible maps in `MappedArgs` with a boolean flag
 - `rev_iter` - Enables `DoubleEndedIterator` for the iterators
@@ -111,7 +117,7 @@ Notes
 - Results can vary by CPU, compiler version, and environment; treat them as indicative.
 - CStr iteration has no direct stdlib counterpart. If using the raw `snailx::CStr`s returned by the `Args` iterator, you
   can expect extremely fast performance as they require only bounds checking and pointer arithmetic. If you are
-  converting them to stdlib types, you can expect performance similar to `MappedArgs::osstr()`'s iterator.
+  converting them to stdlib types, you can expect performance similar to `MappedArgs::os()`'s iterator.
 
 ### Types
 
@@ -119,8 +125,17 @@ Notes
 - `MappedArgs<T, F>` - Generic iterator that applies a mapping function to each argument
 - `CStr<'static>` - Minimal C-style string type for zero-allocation argument access. This exists because this crate is
   `no_std`, but `core_cstr` was stabilized after its MSRV.
+- `StdCStr` - Alias for the standard library's `CStr` (`core::ffi::CStr` with `to_core_cstr`, otherwise
+  `std::ffi::CStr`). This is what `CStr::to_stdlib` returns. Requires `std` or `to_core_cstr`.
 
-[//]: # (TODO: new types \(parser and related\) and StdCStr alias)
+With `indexing_parser`, in `snailx::parser`:
+
+- `indexing::Parser` - Parses `argv` once and indexes the results for lookup by name
+- `indexing::ParserBuilder` - Collects the parser's configuration, then builds a `Parser`
+- `indexing::OptRule` - Describes one recognized option (name, short and long forms, number of values, whether it is
+  required)
+- `OptValues` - Iterator over the values of one option, returned by `Parser::option`
+- `Error` - Everything that can go wrong while parsing or looking things up
 
 ## Platform support
 
@@ -200,14 +215,15 @@ fn main() {
 
 ## Argument parsing
 
-Enable the `indexing_parser` feature (requires `std`/`alloc`) for a parser that parses `argv` once and then gives fast
-lookups by name.
+Enable the `indexing_parser` feature (which enables `std` and `alloc`) for a parser that parses `argv` once and then
+gives fast lookups by name. It allocates to store its results; if you need zero allocation, use the iterators above.
+
+Each recognized option is described by an `OptRule`. A rule has a *name*, which is what you look the option up by, and
+optionally a short form (`-v`) and a long form (`--verbose`). An option is a *flag* if its rule takes no values (the
+default) and an *option with values* if `set_val_count(n)` was used.
 
 ```rust
-use snailx::parser::{
-    Parser,
-    indexing::{ParserBuilder, OptRule}
-};
+use snailx::parser::indexing::{OptRule, ParserBuilder};
 
 fn main() {
     let parser = ParserBuilder::new()
@@ -227,7 +243,8 @@ fn main() {
     let parser = match parser {
         Ok(p) => p,
         Err(e) => {
-            // Error::MissingRequired(names), Error::WrongPositionalCount(n), or Error::InvalidStr(..)
+            // Error::MissingRequired(names), Error::WrongPositionalCount(n), Error::UnknownOption(arg), or
+            // Error::InvalidStr(..)
             eprintln!("error: {:?}", e);
             std::process::exit(2);
         }
@@ -237,9 +254,23 @@ fn main() {
     let output = parser.option("output").ok().and_then(|mut v| v.next());
     let count = parser.option("count").ok().and_then(|mut v| v.next());
     let input = parser.named_positional("input");
-    let all_positionals = parser.positionals();
+    let all_positionals = parser.all_positionals();
 }
 ```
+
+Looking things up afterwards:
+
+- `parser.flag(name)` - `true` if the option was given without any values (the way to check a flag).
+- `parser.was_specified(name)` - `true` if the option was given at all, with or without values.
+- `parser.option(name)` - Iterator over the option's values. `Err(Error::NotFound)` if it was not given, and
+  `Err(Error::NoValue)` if it was given with no values (for example, it is a flag).
+- `parser.value(name)` - Just the first value of `parser.option(name)`.
+- `parser.positional(n)`, `parser.named_positional(name)`, `parser.all_positionals()`, `parser.positional_count()` -
+  Positionals, by index, by name, all at once, and how many. Positionals are counted from zero and do not include the
+  program name, which is available from `parser.prog_name()`.
+
+`flag` and `was_specified` panic in debug builds if `name` is not the name of any rule, to catch typos. Release builds
+return `false`.
 
 Rules of thumb:
 
@@ -252,7 +283,9 @@ Rules of thumb:
   is an option.
 - Names given to `push_positional_name` must have an index inside the positional range; others are ignored (with a
   message on stderr in debug builds).
-- Options which no rule matches are ignored.
+- Options which no rule matches make parsing fail with `Error::UnknownOption`. Use `set_allow_unknown(true)` on the
+  builder to ignore them instead.
+- A required option that takes values only counts as found if all of its values were found.
 
 [//]: # (## Contributing)
 

@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types)]
 
 type size_t = usize;
-type c_char = u8;
+pub type c_char = u8;
 
 #[cfg(any(target_arch = "avr", target_arch = "msp430"))]
 pub type c_int = i16;

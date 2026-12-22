@@ -61,6 +61,31 @@ fn null_slice() -> *const [*const u8] {
 ///
 /// Parses once and stores results for fast lookup. Allocates per argument kind.
 ///
+/// # Terminology
+///
+/// - A *rule* ([`OptRule`]) describes one option the parser recognizes.
+/// - A *flag* is an option whose rule takes no values (`val_count` is zero), like `--verbose`.
+/// - An *option with values* is an option whose rule takes one or more values, like `--output
+///   file`.
+/// - A *positional* is any argument that is not an option or the value of one.
+///
+/// Everything you look up by name (flags, options, and [`was_specified`](Parser::was_specified))
+/// uses the *rule's name*, not its long or short form. Positionals are looked up by index, or by a
+/// name registered with [`ParserBuilder::push_positional_name`].
+///
+/// # Syntax
+///
+/// - `--long`, `--long value`, and `--long=value` for long options, and `-s`, `-s value`, and
+///   `-svalue` for short ones. Shorts can be bundled (`-vq`); a short that takes a value ends the
+///   bundle (`-vn5`).
+/// - `--` ends option parsing. Everything after it is a positional.
+/// - A lone `-` is a positional.
+/// - A value may start with `-` (`-n -1`), unless it is itself one of the parser's options (or
+///   `--`). In that case the option is considered to be missing its value; attach the value instead
+///   (`-n-v`, `--count=-v`).
+/// - An option with several values takes up to `val_count` following arguments, stopping early at
+///   the first argument that is an option.
+///
 /// # Heap memory usage (approx., 64-bit):
 /// - Positional arguments: stored as &str in a Vec, ~16 bytes per positional plus amortized `Vec`
 ///   capacity.
@@ -89,9 +114,9 @@ pub struct Parser {
     known: Vec<&'static str>
 }
 
-/// A builder for an [`Parser`].
+/// A builder for a [`Parser`].
 ///
-/// Holds all configuration values and, upon being built, creates an `Parser` and calls
+/// Holds all configuration values and, upon being built, creates a `Parser` and calls
 /// [`parse`](Parser::parse) with the contained configuration values.
 pub struct ParserBuilder {
     rules: Vec<OptRule>,
@@ -125,7 +150,7 @@ impl ParserBuilder {
 
     // setters/pushers
 
-    /// Sets the rules that describe recognized options.
+    /// Sets the rules that describe recognized options, replacing any rules set so far.
     #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
     pub fn set_rules(mut self, iter: impl Iterator<Item = OptRule>) -> ParserBuilder {
         self.rules = iter.collect();
@@ -139,14 +164,23 @@ impl ParserBuilder {
         self
     }
 
-    /// Sets the range of valid positional counts.
+    // TODO: push new auto rule
+
+    /// Sets the range of valid positional counts. Parsing fails with
+    /// [`Error::WrongPositionalCount`] if the number of positionals found is outside it. The
+    /// default is any count (`0..=usize::MAX`).
+    ///
+    /// Named positionals whose index is outside this range are dropped. See
+    /// [`push_positional_name`](ParserBuilder::push_positional_name).
     #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
     pub const fn set_positional_range(mut self, range: RangeInclusive<usize>) -> ParserBuilder {
         self.positional_range = range;
         self
     }
 
-    /// Sets the positional name pairs.
+    /// Sets the positional name pairs (`(name, index)`), replacing any set so far.
+    ///
+    /// See [`push_positional_name`](ParserBuilder::push_positional_name).
     #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
     pub fn set_positionals_names(
         mut self,
@@ -156,26 +190,34 @@ impl ParserBuilder {
         self
     }
 
-    /// Adds a positional name pair to the list of positional names.
+    /// Names the positional at index `idx` (zero-based, not counting the program name or options),
+    /// so it can be retrieved with [`Parser::named_positional`].
+    ///
+    /// `idx` must be inside the positional range, or the name is ignored when parsing. Debug builds
+    /// print a message to stderr when this happens.
     #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
     pub fn push_positional_name(mut self, name: &'static str, idx: usize) -> ParserBuilder {
         self.positional_names.push((name, idx));
         self
     }
 
-    // TODO: don't require check: 'static
     /// Sets the function used to identify the program executable in the first argument.
+    ///
+    /// If it returns `true` for the first argument, that argument is recorded as the program name
+    /// (see [`Parser::prog_name`]). Otherwise the first argument is parsed like any other. The
+    /// default always returns `true`.
     #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
-    pub fn set_first_prog_check(
+    pub fn set_first_prog_check<F: Fn(&'static str) -> bool + 'static>(
         mut self,
-        check: impl Fn(&'static str) -> bool + 'static
+        check: F
     ) -> ParserBuilder {
         self.first_prog_check = Box::new(check);
         self
     }
 
-    /// Sets whether to allow "-nm 100 100" syntax (`true`) or "-n1000" (`false`) syntax. For a
-    /// parser more similar to existing standards, this should be `false`.
+    /// Sets whether a bundle of shorts may contain several that take values, as in `-nm 100 200`
+    /// (`true`), or whether a short that takes a value ends the bundle, as in `-vn1000` (`false`,
+    /// the default). For a parser more similar to existing standards, this should be `false`.
     #[must_use = "this moves and returns the ParserBuilder, so it can be chained"]
     pub const fn set_allow_multiple_short_vals(mut self, allow: bool) -> ParserBuilder {
         self.allow_multiple_short_vals = allow;
@@ -228,13 +270,15 @@ impl ParserBuilder {
         &*self.first_prog_check
     }
 
-    /// Gets whether to allow multiple shorts with values in one bundle.
+    /// Gets whether a bundle of shorts may contain several that take values. See
+    /// [`set_allow_multiple_short_vals`](ParserBuilder::set_allow_multiple_short_vals).
     #[must_use]
     pub const fn allow_multiple_short_vals(&self) -> bool {
         self.allow_multiple_short_vals
     }
 
-    /// Gets the strictness for unrecognized arguments.
+    /// Gets whether options that match no rule are ignored (`true`) or are an error (`false`). See
+    /// [`set_allow_unknown`](ParserBuilder::set_allow_unknown).
     #[must_use]
     pub const fn allow_unknown(&self) -> bool {
         self.allow_unknown
@@ -261,9 +305,11 @@ impl ParserBuilder {
 }
 
 impl Parser {
-    /// Creates a new [`Parser`].
+    /// Creates a new [`Parser`]. `allow_unknown` sets whether options that match no rule are
+    /// ignored (`true`) or make [`parse`](Parser::parse) fail with [`Error::UnknownOption`]
+    /// (`false`).
     ///
-    /// Does not parse arguments. Call [`parse`] before accessing results.
+    /// Does not parse arguments. Call [`parse`](Parser::parse) before accessing results.
     #[allow(clippy::new_without_default, clippy::inline_always)]
     #[must_use]
     #[inline]
@@ -279,7 +325,8 @@ impl Parser {
         }
     }
 
-    /// Clear parsed index and reset parser state.
+    /// Clears the parsed index and resets the parser to its unparsed state, so
+    /// [`parse`](Parser::parse) can be called again.
     pub fn reset(&mut self) {
         self.prog = EMPTY_STR;
         self.option_index.clear();
@@ -292,21 +339,35 @@ impl Parser {
     /// Prefer using [`ParserBuilder`] as it greatly simplifies this and provides
     /// defaults.
     ///
+    /// If this parser has already parsed arguments, this does nothing and returns `Ok(())`. Call
+    /// [`reset`](Parser::reset) first to parse again.
+    ///
     /// - `rules`: slice of `OptRule`s that describes recognized options.
-    /// - `positional_range`: range of valid positional counts.
-    /// - `positional_names`: names associated with positional indices, allowing for access via
-    ///   [`named_positional`](Parser::named_positional).
-    /// - `is_first_prog`: callback that identifies the program executable in the first arg.
-    /// - `allow_multiple_short_vals`: whether to allow "-nm 100 100" syntax (`true`) or "-n1000"
-    ///   (`false`) syntax. For a parser more similar to existing standards, this should be `false`.
+    /// - `positional_range`: range of valid positional counts. This also decides which entries of
+    ///   `positional_names` are kept: names whose index is outside the range are dropped.
+    /// - `positional_names`: `(name, index)` pairs that name positional indices, allowing for
+    ///   access via [`named_positional`](Parser::named_positional).
+    /// - `is_first_prog`: callback that identifies the program executable in the first arg. If it
+    ///   returns `false`, the first argument is parsed like any other.
+    /// - `allow_multiple_short_vals`: whether a bundle of shorts may contain several that take
+    ///   values, as in `-nm 100 200` (`true`), or a short that takes a value ends the bundle, as in
+    ///   `-vn1000` (`false`). For a parser more similar to existing standards, this should be
+    ///   `false`.
+    ///
+    /// Whether options that match no rule are an error was decided when the parser was created
+    /// with [`Parser::new`].
     ///
     /// # Errors
     ///
     /// - [`Error::InvalidStr`] if any argument contains invalid UTF-8. Parsing aborted.
-    /// - [`Error::WrongPositionalCount(n)`] if the number of found positionals was not in
-    ///   `positional_range`. Parsing was otherwise successful.
-    /// - [`Error::MissingRequired(missing)`] if any required options were missing. Parsing was
-    ///   otherwise successful.
+    /// - [`Error::UnknownOption`] if an option matched no rule and unknown options are not allowed.
+    ///   Parsing aborted.
+    /// - [`Error::MissingRequired`] if any required options were missing. A required option that
+    ///   takes values counts as missing unless all of its values were found. Parsing was otherwise
+    ///   successful.
+    /// - [`Error::WrongPositionalCount`] if the number of found positionals was not in
+    ///   `positional_range`. Parsing was otherwise successful. If required options were also
+    ///   missing, `MissingRequired` is returned instead.
     pub fn parse(
         &mut self,
         rules: &[OptRule],
@@ -333,10 +394,10 @@ impl Parser {
             Some(n) => n,
             None => {
                 #[cfg(debug_assertions)]
-                ::std::eprintln!("why is argc zero?");
-                0
+                panic!("argc is zero?");
             }
         };
+        assert_ne!(argv, null());
 
         let mut i = 0;
         let mut end_of_args = false;
@@ -357,11 +418,10 @@ impl Parser {
                 // is almost certainly a mistake in the parser's configuration, so say so. debug
                 // builds only: this is a programmer error, not something end users can fix.
                 #[cfg(debug_assertions)]
-                ::std::eprintln!(
-                    "snailx: ignoring named positional `{}`: its index ({}) is outside the \
-                     allowed positional range",
-                    name,
-                    idx
+                panic!(
+                    "snailx: named positional `{}`'s index ({}) is outside the allowed positional \
+                     range",
+                    name, idx
                 );
             }
         }
@@ -452,62 +512,93 @@ impl Parser {
 
     // special accessors
 
-    /// Returns the positional with the given name. This will return `None` if there is no
-    /// positional with that name or the index of the positional with that name does not exist.
+    /// Returns the positional that was given `name` with
+    /// [`ParserBuilder::push_positional_name`] (or the `positional_names` argument of
+    /// [`parse`](Parser::parse)).
     ///
     /// # Errors
     ///
-    /// - [`Error::NotFound`] if no positional has the requested name.
-    /// - [`Error::NoValue`] if the positional index correlated with that name has no value.
+    /// - [`Error::NoValue`] if `name` is registered, but fewer arguments were given than its index
+    ///   needs. For example, a positional named for index 1 has no value when only one positional
+    ///   was given. If the name is optional, treat this as "not provided".
     #[inline]
     pub fn named_positional(&self, name: &'static str) -> Result<&'static str, Error> {
-        self.positional_names
-            .get(name)
-            .map_or(Err(Error::NotFound), |n| self.positional(*n).ok_or(Error::NoValue))
+        self.positional_names.get(name).map_or_else(
+            || {
+                #[cfg(debug_assertions)]
+                panic!("snailx: no positional is named `{}`", name);
+                #[allow(unreachable_code)]
+                Ok(EMPTY_STR)
+            },
+            |n| self.positional(*n).ok_or(Error::NoValue)
+        )
     }
 
-    /// Returns program name if detected by `is_first_prog` during `parse`.
-    /// Otherwise `None`.
+    /// Returns the program name if the first argument was identified as the program executable by
+    /// `is_first_prog` during [`parse`](Parser::parse). Otherwise `None`.
     #[inline]
     pub fn prog_name(&self) -> Option<&'static str> {
         if self.prog.is_empty() { None } else { Some(self.prog) }
     }
 
-    /// Returns the number of positional arguments parsed.
+    /// Returns the number of positional arguments parsed. The program name is not counted.
     #[inline]
     pub fn positional_count(&self) -> usize {
         self.positionals.len()
     }
 
-    /// Returns the `n`th positional argument, or `None` if it does not exist.
+    /// Returns the positional at index `n` (zero-based, not counting the program name or options),
+    /// or `None` if there are not that many positionals.
     #[inline]
     pub fn positional(&self, n: usize) -> Option<&'static str> {
         self.positionals.get(n).copied()
     }
 
-    /// Returns a slice of all indexed positionals.
+    /// Returns a slice of all positionals, in the order they were given. This includes positionals
+    /// that have a name.
     #[inline]
-    pub fn positionals(&self) -> &[&'static str] {
+    pub fn all_positionals(&self) -> &[&'static str] {
         &self.positionals
     }
 
-    /// Returns `true` if an option with `name` was present.
-    // TOFIX: dont do V
-    /// Note: this treats options with attached values as flags.
-    #[inline]
-    pub fn flag(&self, name: &'static str) -> bool {
-        // what was i on when i wrote the original??
-        self.assert_known(name);
-        self.option_index.contains_key(name)
+    /// Returns an iterator over all unnamed positionals.
+    ///
+    /// If you want all positionals, including named ones, use [`Parser::all_positionals`].
+    pub fn positionals(&self) -> () {
+        todo!()
     }
 
-    /// Returns an iterator over values for `name` if any.
+    /// Returns `true` if the option named `name` was present without any values. This is how to
+    /// check a flag, an option whose rule takes no values.
+    ///
+    /// This returns `false` if the option was not given, or if it was given along with values. To
+    /// check whether an option was given at all, whether or not it has values, use
+    /// [`Parser::was_specified`]. To read an option's values, use [`Parser::option`].
+    ///
+    /// An option whose rule takes values, but which was given with none (`--output` at the very
+    /// end of the arguments, say), also counts as present without values, so this returns `true`
+    /// for it.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, panics if `name` is not the name of any rule, to catch typos. Release
+    /// builds do not check and return `false`.
+    #[inline]
+    pub fn flag(&self, name: &'static str) -> bool {
+        self.assert_known(name);
+        self.option_index.get(name).map_or(false, |v| matches!(v, Argument::Flag))
+    }
+
+    /// Returns an iterator over the values of the option named `name`, in the order given.
+    ///
+    /// For `--output=file` forms, the values are the part after the `=`.
     ///
     /// # Errors
     ///
-    /// - <code>Err([Error::NotFound])</code> if no positional has the given name.
-    /// - <code>Err([Error::NoValue])</code> if there is no value at the positional index correlated
-    ///   with the given name.
+    /// - [`Error::NotFound`] if the option was not given.
+    /// - [`Error::NoValue`] if the option was given but has no values. This happens when `name` is
+    ///   a flag, or when an option that takes values was given with none. Use [`Parser::flag`] to
+    ///   check flags.
     #[inline]
     pub fn option(&self, name: &'static str) -> Result<OptValues, Error> {
         self.option_index.get(name).map_or(Err(Error::NotFound), |arg| {
@@ -520,19 +611,33 @@ impl Parser {
         })
     }
 
-    /// Returns a single value identified as `name`. If several are present, this will return the
-    /// first.
+    /// Returns the first value of the option named `name`. If the option has several values, the
+    /// rest are ignored; use [`Parser::option`] to read all of them.
     ///
-    /// This method is functionally the same as calling `.first()` on the result of
-    /// [`Parser::option`].
+    /// This is the same as calling `.next()` on the result of [`Parser::option`].
     ///
     /// # Errors
     ///
-    /// - <code>Err([Error::NotFound])</code> if no positional has the given name.
-    /// - <code>Err([Error::NoValue])</code> if there is no value at the positional index correlated
-    ///   with the given name.
+    /// - [`Error::NotFound`] if the option was not given.
+    /// - [`Error::NoValue`] if the option was given but has no values (see [`Parser::option`]).
     pub fn value(&self, name: &'static str) -> Result<&'static str, Error> {
         self.option(name).and_then(|mut s| s.next().ok_or(Error::NoValue))
+    }
+
+    /// Returns `true` if the option named `name` was given, whether it is a flag or an option with
+    /// values, and whether or not any values were found for it.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, panics if `name` is not the name of any rule, to catch typos. Release
+    /// builds do not check and return `false`.
+    pub fn was_specified(&self, name: &'static str) -> bool {
+        self.assert_known(name);
+        self.option_index.contains_key(name)
+    }
+
+    fn correction(&self, found: &'static str) -> Option<&'static str> {
+        todo!("rule has long --verbose, found=--vrbose -> return verbose")
     }
 
     // helpers
@@ -827,12 +932,34 @@ impl Debug for Parser {
 
 /// A parsing rule that describes one option. This includes the following metadata:
 ///
-/// - `name`: internal lookup name.
-/// - `long`: optional long form (for example `verbose`).
-/// - `short`: optional short form (for example `v`).
-/// - `val_count`: number of following values. Zero means this is a flag.
-/// - `required`: whether the option is required.
-/// - `description`: a description of the option, used in the generation of a usage message.
+/// - `name`: the name used to look the option up on a [`Parser`] (with [`Parser::flag`],
+///   [`Parser::option`], etc.). It does not have to match the long or short form.
+/// - `long`: optional long form, written without the leading `--` (for example `verbose`).
+/// - `short`: optional short form, a single character written without the leading `-` (for example
+///   `v`).
+/// - `val_count`: the number of values the option takes. Zero (the default) means this is a flag.
+/// - `required`: whether the option must be given. Defaults to `false`.
+/// - `description`: a description of the option. Reserved for generating usage messages; it is
+///   stored but not used yet.
+///
+/// A rule with neither a long nor a short form can never match anything.
+///
+/// Rules are built with [`OptRule::new`] (or one of the `new_auto` constructors) followed by the
+/// `set_*` methods:
+///
+/// ```
+/// use snailx::parser::OptRule;
+///
+/// // `-v` / `--verbose`
+/// let verbose = OptRule::new_auto("verbose");
+/// // `-n <num>` / `--count <num>`, required
+/// let count = OptRule::new("count")
+///     .set_short('n')
+///     .set_long("count")
+///     .set_val_count(1)
+///     .set_required(true);
+/// # let _ = (verbose, count);
+/// ```
 #[derive(Debug)]
 pub struct OptRule {
     name: &'static str,
@@ -851,7 +978,9 @@ pub struct OptRule {
 }
 
 impl OptRule {
-    /// Creates an `OptRule` with `name`. No short or long identifier is set.
+    /// Creates an `OptRule` with `name`. No short or long identifier is set, so use
+    /// [`set_long`](OptRule::set_long) and/or [`set_short`](OptRule::set_short) to make it
+    /// matchable.
     #[must_use]
     pub const fn new(name: &'static str) -> OptRule {
         OptRule {
@@ -864,7 +993,7 @@ impl OptRule {
         }
     }
 
-    /// Creates an `OptRule` whose long identifier equals `name`.
+    /// Creates an `OptRule` whose long identifier equals `name`. No short identifier is set.
     #[must_use]
     pub const fn new_auto_long(name: &'static str) -> OptRule {
         OptRule {
@@ -878,7 +1007,11 @@ impl OptRule {
     }
 
     /// Creates an `OptRule` with long equal to `name` and short set to the first character of
-    /// `name`.
+    /// `name`. For example, `new_auto("verbose")` matches `--verbose` and `-v`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `name` is empty.
     #[must_use]
     pub const fn new_auto(name: &'static str) -> OptRule {
         OptRule {
@@ -938,48 +1071,55 @@ impl OptRule {
         }
     }
 
-    /// Sets the long identifier.
+    /// Sets the long identifier, written without the leading `--`. Matches `--long`,
+    /// `--long value`, and `--long=value`.
     #[must_use]
     pub const fn set_long(mut self, long: &'static str) -> OptRule {
         self.long = (long.as_ptr(), long.len());
         self
     }
 
-    /// Sets the short identifier.
+    /// Sets the short identifier, a single character written without the leading `-`.
+    /// `'\0'` is reserved to mean "no short identifier".
     #[must_use]
     pub const fn set_short(mut self, short: char) -> OptRule {
         self.short = short;
         self
     }
 
-    /// Sets the number of values this option accepts.
+    /// Sets the number of values this option takes. Zero makes it a flag.
+    ///
+    /// The option takes up to this many following arguments, stopping early at the first one that
+    /// is itself an option. Finding fewer is not an error on its own, but a
+    /// [required](OptRule::set_required) option only counts as found if all of its values were.
     #[must_use]
     pub const fn set_val_count(mut self, val_count: usize) -> OptRule {
         self.val_count = val_count;
         self
     }
 
-    /// Sets whether this option is required.
+    /// Sets whether this option is required. If a required option is not given (or is given
+    /// without all of its values), parsing fails with [`Error::MissingRequired`].
     #[must_use]
     pub const fn set_required(mut self, required: bool) -> OptRule {
         self.required = required;
         self
     }
 
-    /// Sets the option's description.
+    /// Sets the option's description, for use in usage messages. Not used yet.
     #[must_use]
     pub const fn set_description(mut self, description: &'static str) -> OptRule {
         self.description = Some(description);
         self
     }
 
-    /// Returns the rule's internal name.
+    /// Returns the rule's name, the one used to look the option up on a [`Parser`].
     #[must_use]
     pub const fn name(&self) -> &'static str {
         self.name
     }
 
-    /// Returns the long identifier, if any.
+    /// Returns the long identifier (without the leading `--`), if any.
     #[must_use]
     pub fn long(&self) -> Option<&'static str> {
         if self.long.1 == 0 {
@@ -992,25 +1132,25 @@ impl OptRule {
         }
     }
 
-    /// Returns the short identifier, if any.
+    /// Returns the short identifier (without the leading `-`), if any.
     #[must_use]
     pub const fn short(&self) -> Option<char> {
         if self.short == '\0' { None } else { Some(self.short) }
     }
 
-    /// Returns how many values this option accepts.
+    /// Returns how many values this option takes. Zero means it is a flag.
     #[must_use]
     pub const fn val_count(&self) -> usize {
         self.val_count
     }
 
-    /// Gets whether this option is required.
+    /// Returns whether this option is required.
     #[must_use]
     pub const fn required(&self) -> bool {
         self.required
     }
 
-    /// Gets the descripion of this option.
+    /// Returns the description of this option, if any.
     #[must_use]
     pub const fn description(&self) -> Option<&'static str> {
         self.description

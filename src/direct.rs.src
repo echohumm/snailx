@@ -115,7 +115,7 @@ pub(crate) mod imp {
 // noinspection DuplicatedCode
 #[cfg(target_vendor = "apple")]
 pub(crate) mod imp {
-    use crate::ffi::{c_int, c_uint};
+    use crate::ffi::{c_int, c_char, c_uint};
 
     unsafe extern "C" {
         fn _NSGetArgc() -> *mut c_int;
@@ -132,13 +132,16 @@ pub(crate) mod imp {
 
     #[cold]
     pub unsafe fn set_argc_argv(argc: u32, argv: *const *const u8) -> (u32, *const *const u8) {
-        let old_argv = _NSGetArgv();
-        let old_argc = _NSGetArgc();
+        let argv_p = _NSGetArgv();
+        let argc_p = _NSGetArgc();
 
-        old_argv.write(argv as *mut _);
-        old_argc.write(argc as c_int);
+        let old_argv = argv_p.read().cast();
+        let old_argc = argc_p.read();
 
-        (old_argc.read() as u32, old_argv.read().cast())
+        argv_p.write(argv as *mut _);
+        argc_p.write(argc as c_int);
+
+        (old_argc as u32, old_argv)
     }
 }
 

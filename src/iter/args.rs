@@ -98,16 +98,13 @@ impl Args {
             cur: self.cur,
             end: self.end,
             map: helpers::try_to_str,
-            #[cfg(all(feature = "infallible_map", not(feature = "assume_valid_str")))]
-            fallible: true,
-            // assume_valid_str makes the map "infallible"
-            #[cfg(all(feature = "infallible_map", feature = "assume_valid_str"))]
-            fallible: false
+            #[cfg(feature = "infallible_map")]
+            fallible: true
         }
     }
 
     #[cfg(feature = "std")]
-    /// Map this iterator to `&'static OsStr`. Like [`MappedArgs::osstr`], but operates on an
+    /// Map this iterator to `&'static OsStr`. Like [`MappedArgs::os`], but operates on an
     /// existing iterator.
     #[must_use]
     #[allow(unused_qualifications)]
